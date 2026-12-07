@@ -1,0 +1,12 @@
+{
+  "name": "apex-content-engine",
+  "version": "2.0.0",
+  "description": "Global AI Content Creation & Monetization Factory (Hybrid Local + Netlify Cloud)",
+  "type": "module",
+  "scripts": {
+    "start": "powershell -NoProfile -ExecutionPolicy Bypass -File ./server.ps1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

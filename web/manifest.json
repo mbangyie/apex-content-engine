@@ -1,0 +1,19 @@
+{
+  "name": "APEX Content Engine — Global AI Studio",
+  "short_name": "APEX Studio",
+  "description": "Mesin pembuat konten video, voiceover 8 bahasa, subtitle viral, SEO, thumbnail, & auto-upload waktu emas luar negeri.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#060913",
+  "theme_color": "#060913",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

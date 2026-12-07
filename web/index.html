@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#060913" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="APEX Studio" />
+  <title>APEX Content Engine v2.0 — Global AI Content & Monetization Factory</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">⚡</div>
+        <div>
+          <h1>APEX ENGINE</h1>
+          <span class="brand-sub">Global Pro Studio v2.0</span>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="radar">
+          <span class="nav-icon">🌍</span>
+          <div>
+            <strong>1. Autopilot & Radar</strong>
+            <small>Tren, Kompetitor & RPM</small>
+          </div>
+        </button>
+        <button class="nav-item" data-tab="script">
+          <span class="nav-icon">🎬</span>
+          <div>
+            <strong>2. Script & B-Roll</strong>
+            <small>Storyboard, Video & Shorts</small>
+          </div>
+        </button>
+        <button class="nav-item" data-tab="audio">
+          <span class="nav-icon">🎙️</span>
+          <div>
+            <strong>3. Voice, Dub & BGM</strong>
+            <small>8 Bahasa + Studio Master</small>
+          </div>
+        </button>
+        <button class="nav-item" data-tab="subtitles">
+          <span class="nav-icon">💬</span>
+          <div>
+            <strong>4. Subtitle Viral</strong>
+            <small>Auto-Sync + SRT/VTT</small>
+          </div>
+        </button>
+        <button class="nav-item" data-tab="video">
+          <span class="nav-icon">🎥</span>
+          <div>
+            <strong>5. Cinema Render</strong>
+            <small>LUT, Dissolve, 16:9 & 9:16</small>
+          </div>
+        </button>
+        <button class="nav-item" data-tab="seo">
+          <span class="nav-icon">🚀</span>
+          <div>
+            <strong>6. SEO & Thumbnail</strong>
+            <small>Deskripsi, Tags & PNG</small>
+          </div>
+        </button>
+        <button class="nav-item" data-tab="calendar">
+          <span class="nav-icon">📅</span>
+          <div>
+            <strong>7. Jadwal & Upload</strong>
+            <small>Kalender Prime-Time WIB</small>
+          </div>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <span class="nav-icon">⚙️</span>
+          <div>
+            <strong>API, Cloud & Arsip</strong>
+            <small>Deploy Online & Proyek</small>
+          </div>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="server-pill" id="serverStatusPill">
+          <span class="dot offline"></span>
+          <span>Checking Engine...</span>
+        </div>
+        <div class="mini-score-card">
+          <div class="mini-score-row">
+            <span>Viral Readiness</span>
+            <strong id="sidebarViralScore">--/100</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="sidebarViralBar" style="width: 0%"></div>
+          </div>
+          <small id="sidebarProjectName">Untitled Project</small>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Area -->
+    <main class="main-area">
+      <!-- Top Action Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <input type="text" id="projectTitleInput" class="project-name-input" placeholder="Nama Proyek Konten..." value="Global High-RPM Project" />
+          <span class="badge badge-cyan" id="aiSourceBadge">Smart Local Engine</span>
+          <span class="badge badge-gold" id="langBadge">EN</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-ghost" id="btnInstallPwa" title="Install sebagai Aplikasi HP">📲 Install HP</button>
+          <button class="btn btn-ghost" id="btnNewProject">＋ Baru</button>
+          <button class="btn btn-secondary" id="btnSaveProject">💾 Simpan</button>
+          <button class="btn btn-primary" id="btnQuickAutopilot">⚡ 1-Klik Autopilot Penuh</button>
+        </div>
+      </header>
+
+      <!-- Global Autopilot Status Banner -->
+      <div class="autopilot-banner hidden" id="autopilotBanner">
+        <div class="spinner"></div>
+        <div class="autopilot-text">
+          <strong id="autopilotTitle">Menjalankan Mesin Konten Otomatis...</strong>
+          <small id="autopilotSub">Mohon tunggu, sedang memproses pipeline konten.</small>
+        </div>
+        <div class="autopilot-pct" id="autopilotPct">0%</div>
+      </div>
+
+      <!-- TAB 1: AUTOPILOT, COMPETITOR & GLOBAL ALGORITHM RADAR -->
+      <section class="tab-panel active" id="tab-radar">
+        <div class="hero-card">
+          <div class="hero-header">
+            <div>
+              <span class="eyebrow">GLOBAL MONETIZATION ENGINE v2.0 • NATURAL CINEMA + CLOUD READY</span>
+              <h2>Ubah 1 Ide Menjadi Video Natural Sinematik Siap Monetisasi Luar Negeri</h2>
+              <p>Riset algoritma US/UK/AU, kloning pola video viral kompetitor, skrip retensi tinggi, B-roll video `.mp4` asli, suara studio mastering 8 bahasa, transisi cross-dissolve & SFX, subtitle viral, hingga kalender upload.</p>
+            </div>
+          </div>
+
+          <div class="form-grid-4">
+            <div class="field span-2">
+              <label>Ide / Topik Konten (Boleh Bahasa Indonesia atau Inggris — Output otomatis English Global!)</label>
+              <input type="text" id="topicInput" placeholder="Contoh: 7 Free AI Tools That Replace a $5,000/Month Team" />
+            </div>
+            <div class="field">
+              <label>Niche High-RPM Luar Negeri</label>
+              <select id="nicheSelect"></select>
+            </div>
+            <div class="field">
+              <label>Target Market Audiens</label>
+              <select id="marketSelect"></select>
+            </div>
+            <div class="field">
+              <label>Format Utama</label>
+              <select id="formatSelect">
+                <option value="16:9">Multi-Platform (16:9 Long + Auto 9:16 Shorts)</option>
+                <option value="9:16">Short-Form Prioritas (9:16 Shorts / TikTok / Reels)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Jumlah Scene</label>
+              <select id="sceneCountSelect">
+                <option value="5">5 Scene (Cepat & Padat ~35-50 detik)</option>
+                <option value="6" selected>6 Scene (Ideal Viral ~50-80 detik)</option>
+                <option value="8">8 Scene (Deep Breakdown ~90-130 detik)</option>
+                <option value="10">10 Scene (Long Storytelling ~2-3 menit)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Gaya Penyampaian (Tone)</label>
+              <select id="toneSelect">
+                <option value="Cinematic natural documentary storytelling with high suspense">Natural Cinema Documentary (Netflix Style)</option>
+                <option value="Fast-paced energetic MrBeast and Hormozi viral style">Energetic Viral (Hormozi / MrBeast)</option>
+                <option value="Authoritative Wall Street financial analyst">Wall Street Finance Authority</option>
+                <option value="Calm futuristic tech visionary breakdown">Futuristic AI & Tech Breakdown</option>
+              </select>
+            </div>
+            <div class="field action-align">
+              <button class="btn btn-primary btn-lg full-width" id="btnRunAutopilotHero">⚡ Buat Semua Konten Otomatis</button>
+            </div>
+          </div>
+
+          <div class="quick-actions-row">
+            <button class="btn btn-secondary" id="btnGenerateScriptOnly">📝 Buat Blueprint & Script Saja</button>
+            <span class="hint-text">💡 Tip: Tambah API Key Pexels/Pixabay (gratis) di ⚙️ agar tiap scene otomatis memakai <strong>Video B-Roll .MP4 asli</strong> yang super natural!</span>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Live Overseas Search Intent Radar -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>🔍 Live Radar Pencarian YouTube Luar Negeri</h3>
+                <p>Menarik langsung keyword yang sedang dicari penonton US/UK/AU hari ini (real-time YouTube Suggest)</p>
+              </div>
+            </div>
+            <div class="input-group">
+              <input type="text" id="trendQueryInput" placeholder="Ketik kata kunci Inggris, mis: ai tools, passive income..." value="ai tools 2026" />
+              <button class="btn btn-primary" id="btnScanTrends">Scan Tren Live</button>
+            </div>
+            <div class="trend-results" id="trendResults">
+              <div class="empty-state-sm">Klik <strong>Scan Tren Live</strong> untuk menarik keyword pencarian asli dari YouTube luar negeri.</div>
+            </div>
+          </div>
+
+          <!-- Competitor Viral Reverse-Engineer -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>🕵️ Kloning Pola & Analisis Video Kompetitor YouTube</h3>
+                <p>Tempel link video YouTube viral kompetitor → bedah formula hook/judulnya → buat versi lebih tajam & 100% original</p>
+              </div>
+            </div>
+            <div class="input-group">
+              <input type="text" id="competitorUrlInput" placeholder="Tempel URL YouTube / Shorts, mis: https://www.youtube.com/watch?v=..." />
+              <button class="btn btn-gold" id="btnAnalyzeCompetitor">Bedah Video</button>
+            </div>
+            <div id="competitorResultBox" class="competitor-box">
+              <div class="empty-state-sm">Tempel link video YouTube kompetitor untuk membongkar rahasia CTR & strateginya.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- High-RPM Monetization Simulator -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>💰 Kalkulator Monetisasi & Jadwal Upload Luar Negeri</h3>
+                <p>Estimasi penghasilan AdSense Tier-1 + Affiliate berdasarkan niche & target negara</p>
+              </div>
+            </div>
+            <div class="calc-sliders">
+              <div class="field">
+                <label>Target Views Long-Form / Bulan: <strong id="calcLongLabel">100,000</strong></label>
+                <input type="range" id="calcLongSlider" min="10000" max="1000000" step="10000" value="100000" />
+              </div>
+              <div class="field">
+                <label>Target Views Shorts / Bulan: <strong id="calcShortLabel">500,000</strong></label>
+                <input type="range" id="calcShortSlider" min="50000" max="5000000" step="50000" value="500000" />
+              </div>
+            </div>
+            <div class="kpi-grid-3" id="monetizationKpis"></div>
+            <div class="peak-times-box" id="peakTimesBox"></div>
+          </div>
+
+          <!-- Natural Video Quality Checklist Card -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>🎞️ Standar Kualitas Video Natural Sempurna (Aktif)</h3>
+                <p>Pipeline otomatis untuk menghindari tampilan "video AI murahan" & lolos monetisasi YouTube</p>
+              </div>
+            </div>
+            <div class="feature-checklist">
+              <div class="check-item">✅ <strong>Real HD Video B-Roll (.MP4)</strong> — Pexels/Pixabay Video + Upload lokal + Photorealistic Flux AI</div>
+              <div class="check-item">✅ <strong>Smooth Cross-Dissolve 0.45s</strong> — transisi editorial halus, bukan kedip hitam kaku</div>
+              <div class="check-item">✅ <strong>Organic Camera Breathing</strong> — gerakan smoothstep + micro-drift ala kamera sinema</div>
+              <div class="check-item">✅ <strong>Cinema Color Grading LUT + Film Grain</strong> — nuansa warna film dokumenter alami</div>
+              <div class="check-item">✅ <strong>Broadcast Voice Mastering + Sidechain Ducking</strong> — EQ vokal hangat + kompresor studio + SFX Whoosh/Boom</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tier-1 Niche Matrix -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>🎯 Database Niche High-RPM Paling Cepat Monetisasi (Klik Ide untuk Langsung Dipakai)</h3>
+              <p>Niche terpilih dengan CPM/RPM tertinggi di Amerika, Australia, Kanada & Inggris</p>
+            </div>
+          </div>
+          <div class="niche-cards-grid" id="nicheCardsGrid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SCRIPT, STORYBOARD & B-ROLL VISUALS -->
+      <section class="tab-panel" id="tab-script">
+        <div class="card">
+          <div class="card-header spread">
+            <div>
+              <h3>📊 Analisis Skor Algoritma & Retensi Penonton</h3>
+              <p>Audit real-time Hook 3 detik, CTR Judul, Pacing Scene & Keamanan AdSense (Bebas Ikon Kuning)</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="btnFetchAllVisuals">🎥 Auto-Cari B-Roll Video / Visual</button>
+              <button class="btn btn-secondary" id="btnAutoPickShorts">✂️ Auto-Pilih Klip Shorts</button>
+              <button class="btn btn-primary" id="btnAddScene">＋ Tambah Scene</button>
+            </div>
+          </div>
+          <div class="score-dashboard" id="algorithmScoreDashboard"></div>
+          <div class="tips-box" id="algorithmTipsBox"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header spread">
+            <div>
+              <h3>🎬 Storyboard Scene-by-Scene (Mendukung Foto & Video B-Roll .MP4)</h3>
+              <p>Edit narasi, headline layar, motion kamera, upload B-roll video/gambar sendiri, atau tandai scene untuk Shorts (9:16)</p>
+            </div>
+            <span class="badge badge-gold" id="sceneSummaryBadge">0 Scenes • 0s</span>
+          </div>
+          <div class="scenes-list" id="scenesContainer"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: VOICE NARRATION, MULTI-LANG DUBBING & BGM LAB -->
+      <section class="tab-panel" id="tab-audio">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>🎙️ Mesin Voiceover + Broadcast Voice Mastering</h3>
+                <p>Otomatis diproses dengan EQ Kehangatan Studio + Presence + Compressor agar suara natural & jernih</p>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label>Mesin Suara (TTS Provider)</label>
+                <select id="ttsProviderSelect">
+                  <option value="multilang">🌐 Cloud Multi-Lang Voice (.MP3 — Gratis, Jalan Online & 8 Bahasa)</option>
+                  <option value="local">💻 Windows Local TTS (.WAV — Offline di PC Windows)</option>
+                  <option value="elevenlabs">⭐ ElevenLabs Neural v2 (Paling Natural — Butuh Key di ⚙️)</option>
+                  <option value="openai">⭐ OpenAI TTS-HD (Broadcast Natural — Butuh Key di ⚙️)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Pilihan Suara / Bahasa</label>
+                <select id="voiceSelect"></select>
+              </div>
+              <div class="field span-2">
+                <label>Kecepatan Bicara: <strong id="voiceSpeedLabel">1.05x</strong></label>
+                <input type="range" id="voiceSpeedSlider" min="0.8" max="1.35" step="0.05" value="1.05" />
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top: 14px;">
+              <button class="btn btn-primary btn-lg" id="btnGenerateAllVoices">🎙️ Generate Semua Voiceover Scene</button>
+              <button class="btn btn-secondary" id="btnTestVoice">🔊 Tes Suara</button>
+              <button class="btn btn-ghost" id="btnExportMasterWavAudio">⬇️ Master Audio (.WAV)</button>
+            </div>
+            <div class="progress-bar-wrap hidden" id="voiceProgressWrap">
+              <div class="progress-track"><div class="progress-fill" id="voiceProgressFill" style="width:0%"></div></div>
+              <small id="voiceProgressText">Generating...</small>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>🌐 Auto-Dubbing & Lokalisasi Multi-Bahasa (Strategi MrBeast)</h3>
+                <p>Ubah 1 proyek video menjadi channel Spanyol, Jerman, Prancis, Jepang, Korea, Portugis, atau Inggris dalam 1 klik!</p>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field span-2">
+                <label>Pilih Bahasa Target Pasar Global</label>
+                <select id="dubLanguageSelect"></select>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:12px;">
+              <button class="btn btn-gold btn-lg full-width" id="btnTranslateAndDub">🌍 Terjemahkan Script, Subtitle, SEO & Rekam Dubbing</button>
+            </div>
+            <p class="hint-text" style="margin-top:10px;">Otomatis menerjemahkan semua narasi scene, judul, deskripsi SEO, thumbnail headline, lalu merekam ulang voiceover sesuai bahasa target.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>🎵 Studio Musik Latar (Sidechain Auto-Ducking) & Transition SFX</h3>
+              <p>Musik latar bebas copyright otomatis meredup halus saat narator bicara + efek transisi sinema (Whoosh & Sub-Boom)</p>
+            </div>
+          </div>
+          <div class="form-grid-4">
+            <div class="field span-2">
+              <label>Gaya Musik Latar Bawaan (100% Bebas Klaim Hak Cipta)</label>
+              <select id="bgmStyleSelect"></select>
+            </div>
+            <div class="field">
+              <label>Volume BGM: <strong id="bgmVolumeLabel">22%</strong></label>
+              <input type="range" id="bgmVolumeSlider" min="0" max="0.6" step="0.02" value="0.22" />
+            </div>
+            <div class="field action-align">
+              <label class="checkbox-pill full-width"><input type="checkbox" id="chkEnableSfxAudio" checked /> 🔊 Transition SFX (Whoosh/Boom)</label>
+            </div>
+            <div class="field span-2">
+              <label>Atau Upload Musik Latar Sendiri (.MP3 / .WAV)</label>
+              <div class="input-group">
+                <input type="file" id="customBgmInput" accept="audio/*" />
+                <button class="btn btn-ghost" id="btnClearCustomBgm">Reset</button>
+              </div>
+              <small class="hint-text" id="customBgmStatus">Menggunakan Procedural BGM Bebas Copyright</small>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>🔊 Daftar Track Voiceover Per Scene</h3>
+              <p>Durasi video & subtitle otomatis tersinkronisasi persis dengan panjang file audio tiap scene</p>
+            </div>
+          </div>
+          <div id="voiceTracksList" class="voice-tracks-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SUBTITLE STUDIO -->
+      <section class="tab-panel" id="tab-subtitles">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>💬 Gaya Subtitle Viral (Auto-Sync Kata Per Kata)</h3>
+                <p>Didesain untuk mempertahankan fokus mata penonton & menaikkan retensi video di feed</p>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field span-2">
+                <label>Preset Gaya Caption</label>
+                <select id="subtitleStyleSelect"></select>
+              </div>
+              <div class="field">
+                <label>Warna Highlight Kata Aktif</label>
+                <input type="color" id="subtitleColorInput" value="#facc15" />
+              </div>
+              <div class="field">
+                <label>Kata Per Baris: <strong id="wordsPerChunkLabel">4 kata</strong></label>
+                <input type="range" id="wordsPerChunkSlider" min="2" max="7" step="1" value="4" />
+              </div>
+              <div class="field">
+                <label>Ukuran Teks: <strong id="subScaleLabel">100%</strong></label>
+                <input type="range" id="subScaleSlider" min="0.7" max="1.4" step="0.05" value="1" />
+              </div>
+              <div class="field">
+                <label>Posisi Vertikal: <strong id="subPosLabel">80%</strong></label>
+                <input type="range" id="subPosSlider" min="0.55" max="0.90" step="0.02" value="0.80" />
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top: 16px;">
+              <button class="btn btn-primary" id="btnDownloadSrt">⬇️ Download .SRT</button>
+              <button class="btn btn-secondary" id="btnDownloadVtt">⬇️ Download .VTT</button>
+              <button class="btn btn-ghost" id="btnSaveSubtitlesLocal">💾 Simpan ke exports/</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>📝 Preview & Timeline Subtitle</h3>
+                <p id="subtitleCueCount">0 segmen subtitle tersinkronisasi</p>
+              </div>
+            </div>
+            <div class="subtitle-table-wrap" id="subtitleTableWrap"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: NATURAL CINEMA VIDEO COMPOSER & RENDERER -->
+      <section class="tab-panel" id="tab-video">
+        <div class="video-studio-layout">
+          <div class="card video-stage-card">
+            <div class="card-header spread">
+              <div class="mode-switch">
+                <button class="mode-btn active" id="btnModeLong">📺 YouTube Long-Form (16:9)</button>
+                <button class="mode-btn" id="btnModeShorts">📱 Shorts / TikTok / Reels (9:16)</button>
+              </div>
+              <div class="btn-row">
+                <select id="colorGradeSelect" class="compact-select" title="Color Grading LUT"></select>
+                <select id="renderQualitySelect" class="compact-select">
+                  <option value="hd" selected>HD 720p (Cepat)</option>
+                  <option value="fhd">Full HD 1080p (Tajam)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="canvas-stage" id="canvasStage">
+              <canvas id="videoCanvas" width="1280" height="720"></canvas>
+            </div>
+
+            <div class="player-controls">
+              <button class="btn btn-primary" id="btnPlayPause">▶ Play Preview</button>
+              <input type="range" id="timelineScrubber" min="0" max="100" step="0.05" value="0" />
+              <span class="timecode" id="timecodeDisplay">00:00 / 00:00</span>
+            </div>
+
+            <div class="render-options-bar">
+              <label class="checkbox-pill"><input type="checkbox" id="chkShowHeadlines" checked /> Kinetic Headlines</label>
+              <label class="checkbox-pill"><input type="checkbox" id="chkShowWaveform" checked /> Visualizer</label>
+              <label class="checkbox-pill"><input type="checkbox" id="chkFilmGrain" checked /> Film Grain Alami</label>
+              <label class="checkbox-pill"><input type="checkbox" id="chkCinemaBars" /> Cinema Bars</label>
+              <label class="checkbox-pill"><input type="checkbox" id="chkEnableSfx" checked /> Transition SFX</label>
+              <button class="btn btn-ghost btn-sm" id="btnRefreshPreview">🔄 Refresh</button>
+            </div>
+          </div>
+
+          <div class="card render-sidebar-card">
+            <h3>🎬 Natural Cinema Render Engine</h3>
+            <p>Render 30fps bitrate tinggi (8 Mbps) dengan *Cross-Dissolve*, *Color Grading LUT*, *Voice Mastering*, *Sidechain BGM Ducking*, & *SFX* tanpa watermark!</p>
+
+            <div class="render-summary" id="renderSummaryBox"></div>
+
+            <!-- Anti-Rejection Monetization Shield Box -->
+            <div class="monetization-shield-box" id="monetizationShieldBox">
+              <div class="mini-score-row" style="margin-bottom:8px;">
+                <strong>🛡️ Filter Anti-Tolak Monetisasi (YPP Shield)</strong>
+                <span class="badge badge-green" id="monetizationShieldScore">--/100</span>
+              </div>
+              <label class="checkbox-pill full-width" style="margin-bottom:8px;justify-content:flex-start;">
+                <input type="checkbox" id="chkMonetizationShield" checked />
+                <span>Aktifkan Filter Transformative (Anti Reused Content & Watermark)</span>
+              </label>
+              <div class="input-group" style="margin-bottom:8px;">
+                <input type="text" id="channelHandleInput" placeholder="@NamaChannelKamu" value="@ApexGlobalStudio" />
+                <button class="btn btn-secondary btn-sm" id="btnAutoSanitizeMonetization">✨ Auto-Amankan</button>
+              </div>
+              <div id="monetizationShieldChecks" style="font-size:11.5px;line-height:1.55;color:#cbd5e1;"></div>
+            </div>
+
+            <label class="checkbox-pill full-width" style="margin:10px 0 12px;justify-content:flex-start;">
+              <input type="checkbox" id="chkAutoUploadAfterRender" />
+              <span>⚡ Auto-Upload ke YouTube (Waktu Emas) otomatis setelah render</span>
+            </label>
+
+            <div class="render-buttons-stack">
+              <button class="btn btn-primary btn-lg full-width" id="btnRenderLong">🎬 Render & Siapkan Upload 16:9 (YouTube)</button>
+              <button class="btn btn-gold btn-lg full-width" id="btnRenderShorts">📱 Render & Siapkan Upload 9:16 (Shorts/TikTok)</button>
+              <button class="btn btn-secondary full-width" id="btnExportMasterWav">🎧 Download Master Audio Studio (.WAV)</button>
+            </div>
+
+            <div class="render-progress-card hidden" id="renderProgressCard">
+              <div class="mini-score-row">
+                <strong id="renderStatusLabel">Merender video...</strong>
+                <strong id="renderPctLabel">0%</strong>
+              </div>
+              <div class="progress-track"><div class="progress-fill" id="renderProgressBar" style="width:0%"></div></div>
+              <small>Jangan tutup tab ini saat proses render berlangsung (kecepatan real-time 1x).</small>
+            </div>
+
+            <div class="render-output-box hidden" id="renderOutputBox">
+              <h4>✅ Paket Video Siap Upload Berhasil Dibuat!</h4>
+              <div class="peak-times-box" id="renderGoldenTimeInfo" style="margin:8px 0 10px;">⏰ Slot Waktu Emas Berikutnya: menghitung...</div>
+              <video id="renderedVideoPreview" controls playsinline></video>
+              <div class="btn-row" style="margin-top:10px;">
+                <button class="btn btn-gold" id="btnPlayRenderedReview">▶ Play Review Hasil</button>
+                <button class="btn btn-primary" id="btnAutoUploadLastRender">🚀 Auto-Upload YouTube (Waktu Emas)</button>
+                <a class="btn btn-secondary" id="btnDownloadRenderedVideo" download="apex_video.webm">⬇️ Download</a>
+                <button class="btn btn-ghost" id="btnOpenExportsFromRender">📂 Folder</button>
+              </div>
+              <div class="hint-text" id="savedDiskBadge" style="margin-top:8px;word-break:break-all;">Paket lengkap: Video + Thumbnail PNG + Subtitle SRT/VTT + Manifest SEO</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Saved Rendered Videos & Audio Review Shelf right inside Tab 5 -->
+        <div class="card">
+          <div class="card-header spread">
+            <div>
+              <h3>🎬 Hasil Render Tersimpan & Review Player (Folder exports/)</h3>
+              <p id="exportsPathHint">Lokasi simpan lokal: C:\Users\MBANG STUDIO\.gemini\antigravity\scratch\ApexContentEngine\exports\</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="btnOpenExportsFolderTab5">📂 Buka Folder exports/</button>
+              <button class="btn btn-ghost" id="btnRefreshRenderedList">🔄 Refresh</button>
+            </div>
+          </div>
+          <div id="renderedVideosShelf" class="exports-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 6: SEO, DESCRIPTION & HIGH-CTR THUMBNAIL -->
+      <section class="tab-panel" id="tab-seo">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header spread">
+              <div>
+                <h3>🚀 Paket SEO, Deskripsi & Monetisasi</h3>
+                <p>Siap copy-paste langsung ke YouTube Studio, TikTok & Reels</p>
+              </div>
+              <button class="btn btn-primary" id="btnExportFullPack">📦 Export Paket Lengkap</button>
+            </div>
+
+            <div class="field">
+              <label>Pilihan Judul Viral (A/B/C Test CTR)</label>
+              <div id="viralTitlesList" class="titles-list"></div>
+            </div>
+
+            <div class="field" style="margin-top:12px;">
+              <label>Judul Terpilih</label>
+              <div class="input-group">
+                <input type="text" id="selectedTitleInput" />
+                <button class="btn btn-secondary copy-btn" data-copy="selectedTitleInput">Copy</button>
+              </div>
+            </div>
+
+            <div class="field" style="margin-top:12px;">
+              <label>Deskripsi SEO Lengkap + Chapter Timestamps + Slot Affiliate</label>
+              <textarea id="seoDescriptionInput" rows="10"></textarea>
+              <div class="btn-row" style="margin-top:6px;">
+                <button class="btn btn-secondary copy-btn" data-copy="seoDescriptionInput">📋 Copy Deskripsi</button>
+                <button class="btn btn-ghost" id="btnRebuildChapters">⏱️ Sinkronkan Timestamps Audio</button>
+              </div>
+            </div>
+
+            <div class="field" style="margin-top:12px;">
+              <label>High-RPM Tags (Comma-separated untuk YouTube Studio)</label>
+              <div class="input-group">
+                <input type="text" id="seoTagsInput" />
+                <button class="btn btn-secondary copy-btn" data-copy="seoTagsInput">Copy</button>
+              </div>
+            </div>
+
+            <div class="form-grid-2" style="margin-top:12px;">
+              <div class="field">
+                <label>Pinned Comment (Pemicu Algoritma)</label>
+                <textarea id="pinnedCommentInput" rows="3"></textarea>
+              </div>
+              <div class="field">
+                <label>Caption Shorts / TikTok / Reels</label>
+                <textarea id="shortsCaptionInput" rows="3"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>🖼️ Studio Thumbnail High-CTR (1280×720 PNG)</h3>
+                <p>Desain thumbnail kontras tinggi yang memancing klik penonton luar negeri</p>
+              </div>
+            </div>
+            <div class="thumb-preview-wrap">
+              <canvas id="thumbnailCanvas" width="1280" height="720"></canvas>
+            </div>
+            <div class="form-grid-2" style="margin-top:14px;">
+              <div class="field">
+                <label>Template Viral</label>
+                <select id="thumbPresetSelect"></select>
+              </div>
+              <div class="field">
+                <label>Badge Sudut Atas</label>
+                <input type="text" id="thumbBadgeInput" value="EXPOSED" />
+              </div>
+              <div class="field span-2">
+                <label>Headline Utama (Maks 2-4 Kata Besar)</label>
+                <input type="text" id="thumbHeadlineInput" value="THE HIDDEN RULE" />
+              </div>
+              <div class="field span-2">
+                <label>Subtext Kuning/Aksen (Bawah)</label>
+                <input type="text" id="thumbSubtextInput" value="95% MISS THIS" />
+              </div>
+              <div class="field span-2">
+                <label>Upload Background Thumbnail (atau pakai gambar Scene #1)</label>
+                <div class="input-group">
+                  <input type="file" id="thumbBgUpload" accept="image/*" />
+                  <button class="btn btn-ghost" id="btnUseScene1Thumb">Pakai Scene #1</button>
+                </div>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:14px;">
+              <button class="btn btn-primary" id="btnDownloadThumb">⬇️ Download Thumbnail PNG</button>
+              <button class="btn btn-secondary" id="btnSaveThumbDisk">💾 Simpan ke exports/</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 7: GLOBAL PUBLISHING CALENDAR & YOUTUBE AUTO-UPLOADER -->
+      <section class="tab-panel" id="tab-calendar">
+        <!-- YouTube Official Auto-Uploader Card -->
+        <div class="card" style="border-color: rgba(244, 63, 94, 0.35);">
+          <div class="card-header spread">
+            <div>
+              <h3>🔴 YouTube Auto-Uploader & Penjadwal Waktu Emas (YouTube Data API v3)</h3>
+              <p>Upload video + pasang thumbnail 1280×720 + kunci jadwal tayang otomatis (<code>publishAt</code>) di jam tayang emas US/UK/AU — YouTube mempublikasikan otomatis walau PC dimatikan!</p>
+            </div>
+            <span class="badge badge-cyan" id="ytConnectionBadge">⚪ Belum Terhubung</span>
+          </div>
+
+          <div class="form-grid-4">
+            <div class="field">
+              <label>Google OAuth Client ID</label>
+              <input type="text" id="ytClientIdInput" placeholder="xxxx.apps.googleusercontent.com" />
+            </div>
+            <div class="field">
+              <label>Google OAuth Client Secret</label>
+              <input type="password" id="ytClientSecretInput" placeholder="GOCSPX-..." />
+            </div>
+            <div class="field">
+              <label>Authorized Redirect URI (Salin ke Google Cloud)</label>
+              <div class="input-group">
+                <input type="text" id="ytRedirectUriInput" value="http://localhost:8787/api/youtube/oauth/callback" readonly />
+                <button class="btn btn-secondary btn-sm copy-btn" data-copy="ytRedirectUriInput">Copy</button>
+              </div>
+            </div>
+            <div class="field action-align">
+              <div class="btn-row full-width">
+                <button class="btn btn-primary full-width" id="btnConnectYouTube">🔗 Hubungkan Channel YouTube</button>
+                <button class="btn btn-danger btn-sm hidden" id="btnDisconnectYouTube">Putuskan</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="quick-actions-row">
+            <label class="checkbox-pill">
+              <input type="checkbox" id="chkAutoUploadDaemon" />
+              <span>🤖 Auto-Upload Queue Worker (Otomatis upload semua item "Siap Upload" ke jadwal emas YouTube)</span>
+            </label>
+            <button class="btn btn-gold btn-sm" id="btnBatchAutoUploadQueue">🚀 Upload Semua Antrean Siap Upload Sekarang</button>
+            <span class="hint-text">Cara dapat Client ID gratis: Google Cloud Console → Enable <strong>YouTube Data API v3</strong> → Credentials → OAuth Client ID (Web) → tempel Redirect URI di atas.</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header spread">
+            <div>
+              <h3>📅 Kalender Publikasi & Antrean Upload Waktu Emas Luar Negeri</h3>
+              <p>Setiap video yang selesai dirender otomatis masuk ke antrean ini lengkap dengan slot <strong>Waktu Emas (WIB & UTC)</strong></p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-gold" id="btnAutoWeeklyPlan">⚡ Buat Paket Rilis Multi-Platform</button>
+              <button class="btn btn-secondary" id="btnExportScheduleCsv">⬇️ Export Jadwal (.CSV)</button>
+            </div>
+          </div>
+
+          <div class="form-grid-4">
+            <div class="field">
+              <label>Tanggal Upload (WIB)</label>
+              <input type="date" id="schedDateInput" />
+            </div>
+            <div class="field">
+              <label>Jam Emas Target Market (WIB)</label>
+              <select id="schedTimeSelect"></select>
+            </div>
+            <div class="field">
+              <label>Platform Publikasi</label>
+              <select id="schedPlatformSelect">
+                <option value="YouTube Long-Form (16:9)">YouTube Long-Form (16:9)</option>
+                <option value="YouTube Shorts (9:16)">YouTube Shorts (9:16)</option>
+                <option value="TikTok + Instagram Reels (9:16)">TikTok + Instagram Reels (9:16)</option>
+                <option value="Multi-Platform Bundle">Multi-Platform Bundle (Semua)</option>
+              </select>
+            </div>
+            <div class="field action-align">
+              <button class="btn btn-primary full-width" id="btnAddScheduleEntry">＋ Tambah Proyek Ini ke Jadwal</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header spread">
+            <div>
+              <h3>🗂️ Antrean Auto-Upload & Status Publikasi</h3>
+              <p id="scheduleCountText">0 konten terjadwal</p>
+            </div>
+          </div>
+          <div id="scheduleQueueList" class="list-stack"></div>
+        </div>
+      </section>
+
+      <!-- TAB 8: API KEYS, CLOUD DEPLOY, PROJECTS & EXPORTS LIBRARY -->
+      <section class="tab-panel" id="tab-settings">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>🔑 Konfigurasi Kecerdasan AI, Voice & Stock Video B-Roll</h3>
+                <p>Simpan API key secara aman di browser kamu. Tambahkan <strong>Pexels / Pixabay</strong> (gratis) untuk <strong>Video B-Roll .MP4 asli</strong>!</p>
+              </div>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label>Provider AI Script & Strategi</label>
+                <select id="cfgAiProvider">
+                  <option value="local">Smart Local Engine (Gratis, Tanpa Key)</option>
+                  <option value="gemini">Google Gemini API (Rekomendasi)</option>
+                  <option value="openai">OpenAI (GPT-4o / GPT-4o-mini)</option>
+                  <option value="groq">Groq (Super Cepat Llama 3.3 70B)</option>
+                  <option value="openrouter">OpenRouter (Multi-Model)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Model AI (Opsional)</label>
+                <input type="text" id="cfgAiModel" placeholder="mis: gemini-2.5-flash / gpt-4o-mini" />
+              </div>
+              <div class="field span-2">
+                <label>AI API Key (Gemini / OpenAI / Groq / OpenRouter)</label>
+                <input type="password" id="cfgAiApiKey" placeholder="Tempel API key di sini..." />
+              </div>
+              <div class="field">
+                <label>ElevenLabs API Key (Suara Paling Natural)</label>
+                <input type="password" id="cfgElevenKey" placeholder="sk_..." />
+              </div>
+              <div class="field">
+                <label>OpenAI TTS-HD API Key</label>
+                <input type="password" id="cfgOpenAiTtsKey" placeholder="sk-..." />
+              </div>
+              <div class="field">
+                <label>Pexels API Key (Gratis — HD Stock Video .MP4!)</label>
+                <input type="password" id="cfgPexelsKey" placeholder="Dapatkan gratis di pexels.com/api" />
+              </div>
+              <div class="field">
+                <label>Pixabay API Key (Gratis — HD Stock Video .MP4!)</label>
+                <input type="password" id="cfgPixabayKey" placeholder="Dapatkan gratis di pixabay.com/api/docs" />
+              </div>
+              <div class="field span-2">
+                <label>Sumber Visual Otomatis</label>
+                <select id="cfgVisualProvider">
+                  <option value="auto">Otomatis Natural (Stock Video .MP4 → Photorealistic AI Cinema → Procedural)</option>
+                  <option value="procedural">Procedural Cinema Saja (Instan & Offline)</option>
+                </select>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:16px;">
+              <button class="btn btn-primary" id="btnSaveSettings">💾 Simpan Pengaturan API</button>
+              <span class="hint-text" id="settingsSavedMsg"></span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>☁️ Status Online & Panduan Deploy ke Cloud (Netlify Ready)</h3>
+                <p>Aplikasi ini sudah dilengkapi <code>netlify.toml</code> + 5 Serverless Functions (<code>/api/health</code>, <code>/api/trends</code>, <code>/api/competitor</code>, <code>/api/tts/multilang</code>, <code>/api/proxy</code>)</p>
+              </div>
+            </div>
+            <div class="cloud-status-box" id="cloudDeployInfoBox">
+              <div class="check-item">🟢 <strong>Mode Saat Ini:</strong> <span id="runtimeModeText">Mendeteksi...</span></div>
+              <div class="check-item">☁️ <strong>Cara Online-kan dalam 2 Menit (Gratis di Netlify):</strong>
+                <ol style="margin:8px 0 0 18px;line-height:1.65;">
+                  <li>Upload folder <code>ApexContentEngine</code> ke repositori GitHub kamu (atau hubungkan via Netlify CLI).</li>
+                  <li>Buka <strong>app.netlify.com</strong> → <em>Add new site</em> → <em>Import from Git</em>.</li>
+                  <li>Netlify otomatis membaca <code>netlify.toml</code> (Publish: <code>web</code>, Functions: <code>netlify/functions</code>) → klik <strong>Deploy</strong>!</li>
+                  <li>Selesai! Aplikasimu langsung online dengan HTTPS & bisa diakses dari HP/Laptop mana saja.</li>
+                </ol>
+              </div>
+            </div>
+
+            <div class="btn-row" style="margin-top:14px;">
+              <button class="btn btn-secondary" id="btnExportProjectJson">⬇️ Backup Proyek (.JSON)</button>
+              <label class="btn btn-ghost" style="cursor:pointer;">
+                ⬆️ Restore Proyek (.JSON)
+                <input type="file" accept=".json" id="inputImportProjectJson" class="hidden" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header spread">
+              <div>
+                <h3>📂 Proyek Tersimpan (Lokal & Cloud Browser)</h3>
+                <p>Lanjutkan produksi konten kapan saja</p>
+              </div>
+              <button class="btn btn-ghost" id="btnReloadProjects">🔄 Refresh</button>
+            </div>
+            <div id="savedProjectsList" class="list-stack"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header spread">
+              <div>
+                <h3>📦 Perpustakaan Hasil Export (Folder exports/)</h3>
+                <p>File yang disimpan ke harddisk saat berjalan di mode Lokal PC</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-secondary" id="btnOpenExportsFolderTab8">📂 Buka Folder exports/</button>
+                <button class="btn btn-ghost" id="btnReloadExports">🔄 Refresh Arsip</button>
+              </div>
+            </div>
+            <div id="exportsLibraryList" class="exports-grid"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Studio Media Review Modal -->
+  <div id="mediaReviewModal" class="review-modal hidden">
+    <div class="review-modal-backdrop" id="reviewModalBackdrop"></div>
+    <div class="review-modal-card">
+      <div class="card-header spread" style="margin-bottom:12px;">
+        <div>
+          <h3 id="reviewModalTitle">🎬 Review Hasil Render</h3>
+          <p id="reviewModalPath" style="word-break:break-all;"></p>
+        </div>
+        <button class="btn btn-danger btn-sm" id="btnCloseReviewModal">✕ Tutup</button>
+      </div>
+      <div id="reviewModalStage" class="review-modal-stage"></div>
+      <div class="btn-row" style="margin-top:14px;justify-content:space-between;">
+        <div class="btn-row">
+          <button class="btn btn-gold" id="btnReviewReplay">▶ Putar Ulang dari Awal</button>
+          <a class="btn btn-primary" id="btnReviewDownload" download>⬇️ Download File</a>
+        </div>
+        <button class="btn btn-secondary" id="btnReviewOpenFolder">📂 Buka Lokasi Folder di Windows</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Thumb-Friendly Bottom Navigation (PWA / Smartphone) -->
+  <nav class="mobile-bottom-nav" id="mobileBottomNav">
+    <button class="mob-nav-btn active" data-tab="radar"><span>🌍</span><small>Radar</small></button>
+    <button class="mob-nav-btn" data-tab="script"><span>🎬</span><small>Script</small></button>
+    <button class="mob-nav-btn" data-tab="audio"><span>🎙️</span><small>Voice</small></button>
+    <button class="mob-nav-btn" data-tab="video"><span>🎥</span><small>Render</small></button>
+    <button class="mob-nav-btn" data-tab="seo"><span>🚀</span><small>SEO</small></button>
+    <button class="mob-nav-btn" data-tab="calendar"><span>📅</span><small>Jadwal</small></button>
+    <button class="mob-nav-btn" data-tab="settings"><span>⚙️</span><small>API</small></button>
+  </nav>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
