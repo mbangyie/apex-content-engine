@@ -621,24 +621,75 @@ const VERIFIED_DOCUMENTARY_PHOTOS = [
   { id: 'photo-1470071459604-3b5ec3a7fe05', tags: 'misty mountain sunrise stoic philosophy perspective clarity calm nature wisdom' },
   { id: 'photo-1507525428034-b723cf961d3e', tags: 'ocean horizon freedom passive income lifestyle calm reflection travel' },
   { id: 'photo-1512941937669-90a1b58e7e9c', tags: 'modern smartphone apps mobile notification digital tools screen focus' },
+  { id: 'photo-1460925895917-afdab827c52f', tags: 'financial dashboard charts laptop screen analytics seo marketing data growth' },
+  { id: 'photo-1556761175-5973dc0f32e7', tags: 'startup founders modern office teamwork strategy meeting agency clients' },
+  { id: 'photo-1556761175-b413da4baf72', tags: 'executive team handshake business deal partnership corporate office success' },
+  { id: 'photo-1557804506-669a67965ba0', tags: 'tech presentation team briefing seminar startup pitch modern leadership' },
+  { id: 'photo-1559136555-9303baea8ebd', tags: 'modern coworking startup hub entrepreneurs collaborating laptop workspace' },
+  { id: 'photo-1560250097-0b93528c311a', tags: 'confident ceo executive portrait leader businessman success mindset' },
+  { id: 'photo-1573496359142-b8d87734a5a2', tags: 'confident woman executive founder smiling modern office leadership' },
+  { id: 'photo-1581091226825-a6a2a5aee158', tags: 'woman engineer laboratory futuristic robotics hardware testing tech innovation' },
+  { id: 'photo-1581092160607-ee22621dd758', tags: 'hardware technician microchip electronics engineering ai robotics prototype' },
+  { id: 'photo-1581092921461-eab62e97a780', tags: 'scientist researcher modern laboratory data analysis future technology' },
+  { id: 'photo-1522071901873-411886a10004', tags: 'diverse startup team celebrating success laptops office collaboration' },
+  { id: 'photo-1531403009284-440f080d1e12', tags: 'ux product design wireframe planning whiteboard workflow creative strategy' },
+  { id: 'photo-1523240795612-9a054b0db644', tags: 'students learning laptops education college digital skills future career' },
+  { id: 'photo-1524178232363-1fb2b075b655', tags: 'speaker workshop lecture audience learning masterclass seminar business' },
+  { id: 'photo-1497366216548-37526070297c', tags: 'sleek minimalist corporate office interior glass architecture modern company' },
+  { id: 'photo-1497366811353-6870744d04b2', tags: 'executive conference room modern glass meeting space business corporate' },
+  { id: 'photo-1497215728101-856f4ea42174', tags: 'bright modern open office desks computers startup company workspace' },
+  { id: 'photo-1542744094-3a31f272c490', tags: 'strategists planning laptops notebook table business consulting growth' },
+  { id: 'photo-1553484771-371a605b060b', tags: 'focused founder reviewing tablet analytics charts business performance' },
+  { id: 'photo-1563986768609-322da13575f3', tags: 'fintech mobile banking smartphone payment digital economy app technology' },
+  { id: 'photo-1563013544-824ae1b704d3', tags: 'ecommerce credit card online shopping laptop digital business revenue' },
+  { id: 'photo-1551434678-e076c223a692', tags: 'software developers pair programming coding monitor tech startup office' },
+  { id: 'photo-1504868584819-f8e8b4b6d7e3', tags: 'big data visualization screen analytics charts metrics software dashboard' },
+  { id: 'photo-1518186285589-2f7649de83e0', tags: 'business intelligence data chart monitor research finance decision' },
+  { id: 'photo-1526628953301-3e589a6a8b74', tags: 'financial analyst laptop graphs economy statistics growth report' },
+  { id: 'photo-1543286386-713bdd548da4', tags: 'business graph upward trend notebook pen investing wealth compound' },
+  { id: 'photo-1507238691740-187a5b1d37b8', tags: 'web designer coding modern interface laptop creative studio workspace' },
+  { id: 'photo-1517694712202-14dd9538aa97', tags: 'programmer coding dark desk laptop software engineering developer focus' },
+  { id: 'photo-1555066931-4365d14bab8c', tags: 'clean programming code syntax screen software automation ai developer' },
+  { id: 'photo-1526378722484-bd91ca387e72', tags: 'artificial intelligence concept glowing tech brain digital future innovation' },
+  { id: 'photo-1451187580459-43490279c0fa', tags: 'global earth network satellite space internet worldwide scale technology' },
 ];
 
-// Track recently picked stock/Wikimedia/Unsplash URLs so no two scenes EVER repeat the same visual!
-const recentlyUsedVisualUrls = new Set();
-function pickUnusedUrl(urls) {
-  const fresh = urls.filter(u => u && !recentlyUsedVisualUrls.has(u));
-  const pool = fresh.length > 0 ? fresh : urls;
-  if (!pool.length) return null;
-  const chosen = pool[Math.floor(Math.random() * Math.min(8, pool.length))];
-  recentlyUsedVisualUrls.add(chosen);
-  if (recentlyUsedVisualUrls.size > 120) {
-    const first = recentlyUsedVisualUrls.values().next().value;
-    recentlyUsedVisualUrls.delete(first);
+// Persistent Anti-Duplicate Visual Memory (survives page reloads + synchronous reservation prevents parallel race duplicates!)
+const USED_VISUALS_STORAGE_KEY = 'apex_used_visual_ids_v1';
+function loadUsedVisualsList() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(USED_VISUALS_STORAGE_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+const recentlyUsedVisualUrls = new Set(loadUsedVisualsList());
+const inFlightVisualIds = new Set();
+
+function reserveVisualId(id) {
+  if (!id) return;
+  inFlightVisualIds.add(id);
+  recentlyUsedVisualUrls.delete(id); // move to most-recent end (FIFO rotation!)
+  recentlyUsedVisualUrls.add(id);
+  while (recentlyUsedVisualUrls.size > 60) {
+    const oldest = recentlyUsedVisualUrls.values().next().value;
+    recentlyUsedVisualUrls.delete(oldest);
   }
+  try {
+    localStorage.setItem(USED_VISUALS_STORAGE_KEY, JSON.stringify(Array.from(recentlyUsedVisualUrls)));
+  } catch {}
+}
+
+function pickUnusedUrl(urls) {
+  const fresh = urls.filter(u => u && !recentlyUsedVisualUrls.has(u) && !inFlightVisualIds.has(u));
+  const pool = fresh.length > 0 ? fresh : urls.filter(u => u && !inFlightVisualIds.has(u));
+  const finalPool = pool.length > 0 ? pool : urls;
+  if (!finalPool.length) return null;
+  const chosen = finalPool[Math.floor(Math.random() * Math.min(8, finalPool.length))];
+  reserveVisualId(chosen);
   return chosen;
 }
 
-// Helper 3: Weighted Semantic Modern HD Documentary Photo (41 Live-Verified 2026 Editorial Photos!)
+// Helper 3: Weighted Semantic Modern HD Documentary Photo (72 Live-Verified 2026 Editorial Photos — Zero Parallel Duplicates!)
 async function fetchVerifiedDocumentaryPhoto(scene, width, height) {
   const kwWords = (scene.stockKeyword || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2);
   const visWords = (scene.visualPrompt || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
@@ -646,7 +697,7 @@ async function fetchVerifiedDocumentaryPhoto(scene, width, height) {
 
   const scored = VERIFIED_DOCUMENTARY_PHOTOS.map(item => {
     const tagSet = item.tags.split(/\s+/);
-    let score = Math.random() * 0.5;
+    let score = Math.random() * 2.6; // healthy tie-breaker so consecutive videos pick distinct top-relevant shots
     for (const w of kwWords) {
       if (tagSet.some(t => t === w || t.includes(w) || w.includes(t))) score += 6;
     }
@@ -659,26 +710,32 @@ async function fetchVerifiedDocumentaryPhoto(scene, width, height) {
     return { item, score };
   }).sort((a, b) => b.score - a.score);
 
-  const orderedFresh = scored
+  // Strictly exclude BOTH already-used AND currently-downloading (in-flight parallel) photos!
+  const completelyFresh = scored
     .map(s => s.item)
-    .filter(item => !recentlyUsedVisualUrls.has(item.id));
-  const candidates = orderedFresh.length > 0 ? orderedFresh : scored.map(s => s.item);
+    .filter(item => !recentlyUsedVisualUrls.has(item.id) && !inFlightVisualIds.has(item.id));
+  const notInFlight = scored
+    .map(s => s.item)
+    .filter(item => !inFlightVisualIds.has(item.id));
+  const candidates = completelyFresh.length > 0 ? completelyFresh : (notInFlight.length > 0 ? notInFlight : scored.map(s => s.item));
 
-  for (const cand of candidates.slice(0, 4)) {
+  for (const cand of candidates.slice(0, 6)) {
+    // CRITICAL: Reserve synchronously BEFORE `await fetch` so parallel scenes NEVER grab the same photo!
+    if (inFlightVisualIds.has(cand.id)) continue;
+    reserveVisualId(cand.id);
     const url = `https://images.unsplash.com/${cand.id}?auto=format&fit=crop&w=${width}&h=${height}&q=85`;
     try {
       const res = await proxyFetch(url, { timeoutMs: 12000 });
       if (res.ok) {
         const blob = await res.blob();
         if (blob.size > 4000) {
-          recentlyUsedVisualUrls.add(cand.id);
-          if (recentlyUsedVisualUrls.size > 120) {
-            recentlyUsedVisualUrls.delete(recentlyUsedVisualUrls.values().next().value);
-          }
-          return { url: URL.createObjectURL(blob), type: 'image', source: 'HD Modern Documentary (Sesuai Topik)' };
+          inFlightVisualIds.delete(cand.id);
+          return { url: URL.createObjectURL(blob), type: 'image', source: 'HD Modern Documentary (Anti-Duplikat)' };
         }
       }
     } catch {}
+    inFlightVisualIds.delete(cand.id);
+    recentlyUsedVisualUrls.delete(cand.id);
   }
   return null;
 }
