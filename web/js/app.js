@@ -34,6 +34,17 @@ import {
 } from './pro-tools.js';
 
 const SETTINGS_KEY = 'apex_content_engine_settings_v2';
+const USED_TOPICS_KEY = 'apex_used_topics_history_v1';
+
+function loadUsedTopics() {
+  try { return JSON.parse(localStorage.getItem(USED_TOPICS_KEY) || '[]'); } catch { return []; }
+}
+function recordUsedTopic(topic) {
+  const clean = (topic || '').trim().toLowerCase();
+  if (!clean) return;
+  const list = [clean, ...loadUsedTopics().filter(x => x !== clean)].slice(0, 80);
+  localStorage.setItem(USED_TOPICS_KEY, JSON.stringify(list));
+}
 
 const state = {
   serverOnline: false,
@@ -65,13 +76,16 @@ function loadSettings() {
     voiceSpeed: 1.05,
     pexelsApiKey: '',
     pixabayApiKey: '',
-    visualProvider: 'auto',
+    visualProvider: 'ai-match',
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     const merged = raw ? { ...defaults, ...JSON.parse(raw) } : defaults;
     if (merged.aiProvider === 'gemini' && (!merged.aiModel || merged.aiModel === 'gemini-2.5-flash')) {
       merged.aiModel = 'gemini-3.5-flash-lite';
+    }
+    if (!['ai-match', 'veo', 'broll-first'].includes(merged.visualProvider)) {
+      merged.visualProvider = 'ai-match';
     }
     return merged;
   } catch {
@@ -210,6 +224,55 @@ async function runParallelPool(items, concurrency, workerFn) {
   await Promise.all(workers);
 }
 
+const BROLL_SYNONYMS = {
+  ai: ['tech', 'technology', 'computer', 'laptop', 'code', 'coding', 'robot', 'futuristic', 'digital', 'screen', 'data', 'cyber'],
+  tech: ['ai', 'computer', 'laptop', 'coding', 'digital', 'screen', 'software', 'phone'],
+  money: ['finance', 'wealth', 'business', 'dollar', 'cash', 'chart', 'stock', 'office', 'trading', 'bank', 'suit', 'gold'],
+  wealth: ['money', 'finance', 'luxury', 'city', 'skyline', 'business', 'office', 'success'],
+  business: ['office', 'meeting', 'team', 'laptop', 'work', 'working', 'entrepreneur', 'corporate', 'desk', 'suit'],
+  people: ['person', 'man', 'woman', 'team', 'crowd', 'walking', 'street', 'talking', 'meeting', 'human'],
+  city: ['street', 'skyline', 'building', 'urban', 'night', 'downtown', 'walking', 'traffic', 'new-york', 'london'],
+  creator: ['studio', 'podcast', 'microphone', 'camera', 'editing', 'desk', 'monitor', 'typing', 'youtube'],
+  mind: ['thinking', 'window', 'alone', 'brain', 'focus', 'coffee', 'reading', 'book', 'nature', 'sunset'],
+};
+
+function pickBestMatchingBroll(scene, pool, usedUrls, requireUnused = false) {
+  if (!pool || pool.length === 0) return null;
+  const available = pool.filter(c => !usedUrls.has(c.url));
+  if (requireUnused && available.length === 0) return null;
+  const candidates = available.length > 0 ? available : pool;
+
+  const sceneText = `${scene.stockKeyword || ''} ${scene.headline || ''} ${scene.visualPrompt || ''} ${scene.narration || ''}`.toLowerCase();
+  const baseWords = new Set(sceneText.match(/[a-z0-9]{3,}/g) || []);
+  const expanded = new Set(baseWords);
+  for (const w of baseWords) {
+    if (BROLL_SYNONYMS[w]) BROLL_SYNONYMS[w].forEach(s => expanded.add(s));
+  }
+
+  let bestScore = -1;
+  let topMatches = [];
+
+  for (const clip of candidates) {
+    const fileTokens = (clip.name || '').toLowerCase().match(/[a-z0-9]{2,}/g) || [];
+    let score = 0;
+    for (const tok of fileTokens) {
+      if (baseWords.has(tok)) score += 4;
+      else if (expanded.has(tok)) score += 2;
+    }
+    if (clip.type === 'video') score += 1; // Prefer moving video over static photo
+    if (score > bestScore) {
+      bestScore = score;
+      topMatches = [clip];
+    } else if (score === bestScore) {
+      topMatches.push(clip);
+    }
+  }
+
+  const chosen = topMatches[Math.floor(Math.random() * topMatches.length)] || candidates[0];
+  if (chosen) usedUrls.add(chosen.url);
+  return chosen;
+}
+
 async function fetchLocalBrollClips() {
   if (!state.serverOnline || state.runtimeMode !== 'local') return [];
   try {
@@ -318,7 +381,7 @@ function populateDropdowns() {
 
 function renderQuickIdeas(items) {
   $('quickIdeasGrid').innerHTML = items.map(item => `
-    <button class="trend-chip" data-niche="${item.nicheId || state.project.nicheId}" data-topic="${item.topic.replace(/"/g, '&quot;')}">⚡ ${item.topic}</button>
+    <button class="trend-chip" data-niche="${item.nicheId || state.project.nicheId}" data-topic="${item.topic.replace(/"/g, '&quot;')}">${item.isNews ? '📰' : '⚡'} ${item.topic}</button>
   `).join('');
 
   $('quickIdeasGrid').querySelectorAll('.trend-chip').forEach(btn => {
@@ -340,6 +403,8 @@ function hydrateSettingsUI() {
   $('cfgAiApiKey').value = state.settings.aiApiKey;
   $('ttsProviderSelect').value = state.settings.ttsProvider;
   $('bgmStyleSelect').value = state.project.bgmStyle;
+  $('cfgVisualProvider').value = state.settings.visualProvider || 'ai-match';
+  $('robotVisualModeSelect').value = state.settings.visualProvider || 'ai-match';
   $('cfgElevenKey').value = state.settings.elevenLabsApiKey;
   $('cfgOpenAiTtsKey').value = state.settings.openaiTtsApiKey;
   $('cfgPexelsKey').value = state.settings.pexelsApiKey;
@@ -381,21 +446,52 @@ function rebuildChaptersInDescription() {
   $('seoDescriptionInput').value = state.project.seo.description;
 }
 
-// --- AUTONOMOUS ROBOT MASTER PIPELINE ---
+// --- AUTONOMOUS ROBOT MASTER PIPELINE (Anti-Repetition + Live Breaking News RSS!) ---
 async function pickLiveViralTopicForNiche() {
+  const used = new Set(loadUsedTopics());
   const niche = HIGH_RPM_NICHES.find(n => n.id === $('nicheSelect').value) || HIGH_RPM_NICHES[0];
-  const seed = niche.name.split(/[&,]/)[0].trim() + ' 2026';
+  const baseKeyword = niche.name.split(/[&,]/)[0].trim();
+  const seedVariants = [
+    baseKeyword + ' 2026',
+    'best ' + baseKeyword,
+    'how ' + baseKeyword,
+    'why ' + baseKeyword,
+  ];
+  const chosenSeed = seedVariants[Math.floor(Math.random() * seedVariants.length)];
   try {
-    const data = await fetchOverseasTrends(seed, $('marketSelect').value);
-    const list = (data.all || []).filter(s => s.length >= 16);
-    if (list.length > 0) {
-      const picked = list[Math.floor(Math.random() * Math.min(8, list.length))];
+    const data = await fetchOverseasTrends(chosenSeed, $('marketSelect').value);
+    const newsList = Array.isArray(data.breakingNews) ? data.breakingNews : [];
+    const freshNews = newsList.filter(n => n.title && n.title.length >= 18 && n.title.length <= 92 && !used.has(n.title.trim().toLowerCase()));
+    const freshSearch = (data.all || [])
+      .filter(s => s.length >= 16 && !used.has(s.trim().toLowerCase()));
+
+    // Render combined live chips: Breaking News (📰) + YouTube Search Trends (⚡)
+    const chips = [
+      ...freshNews.slice(0, 6).map(n => ({ topic: n.title, nicheId: niche.id, isNews: true })),
+      ...freshSearch.slice(0, 8).map(t => ({ topic: t.replace(/\b\w/g, c => c.toUpperCase()), nicheId: niche.id, isNews: false })),
+    ];
+    if (chips.length > 0) renderQuickIdeas(chips);
+
+    // 55% Breaking News Story (ultra-timely!) vs 45% High-Demand YouTube Search Trend
+    if (freshNews.length > 0 && (Math.random() < 0.55 || freshSearch.length === 0)) {
+      const pickedNews = freshNews[Math.floor(Math.random() * Math.min(6, freshNews.length))];
+      return { topic: pickedNews.title, newsContext: newsList.slice(0, 6), fromNews: true };
+    }
+    if (freshSearch.length > 0) {
+      const picked = freshSearch[Math.floor(Math.random() * Math.min(10, freshSearch.length))];
       const formatted = picked.replace(/\b\w/g, c => c.toUpperCase());
-      renderQuickIdeas(list.slice(0, 14).map(t => ({ topic: t.replace(/\b\w/g, c => c.toUpperCase()), nicheId: niche.id })));
-      return formatted;
+      return { topic: formatted, newsContext: newsList.slice(0, 6), fromNews: false };
+    }
+    if (newsList.length > 0) {
+      return { topic: newsList[0].title, newsContext: newsList.slice(0, 6), fromNews: true };
     }
   } catch {}
-  return niche.sampleTopics[Math.floor(Math.random() * niche.sampleTopics.length)];
+
+  // Fallback: prioritize unused topics in the SELECTED niche first, then other niches
+  const nicheFresh = niche.sampleTopics.filter(t => !used.has(t.trim().toLowerCase()));
+  const allSamples = HIGH_RPM_NICHES.flatMap(n => n.sampleTopics).filter(t => !used.has(t.trim().toLowerCase()));
+  const pool = nicheFresh.length > 0 ? nicheFresh : (allSamples.length > 0 ? allSamples : niche.sampleTopics);
+  return { topic: pool[Math.floor(Math.random() * pool.length)], newsContext: [], fromNews: false };
 }
 
 async function runFullRobot(autoRenderAndUpload = true) {
@@ -403,19 +499,38 @@ async function runFullRobot(autoRenderAndUpload = true) {
     syncProjectInputs();
     resetRobotStages();
 
-    // Auto-pick viral US trend if topic box is empty!
-    if (!state.project.topic) {
-      setRobotStage('st-script', 'running', 'Scan Tren US...');
-      showBanner('🤖 1/5 • Robot Memilih Topik Tren US Viral...', 'Membaca pencarian real-time audiens luar negeri', 8);
-      state.project.topic = await pickLiveViralTopicForNiche();
+    let liveNewsContext = [];
+    const usedHistory = new Set(loadUsedTopics());
+    // CRITICAL ANTI-REPETITION: If topic box is empty OR still holds a topic already generated before, auto-pick a BRAND NEW viral/breaking topic!
+    if (!state.project.topic || usedHistory.has(state.project.topic.trim().toLowerCase())) {
+      setRobotStage('st-script', 'running', 'Scan Berita & Tren...');
+      showBanner('🤖 1/5 • Robot Memindai Breaking News & Tren YouTube Hari Ini...', 'Mengambil berita aktual + tren pencarian US/Global', 8);
+      const picked = await pickLiveViralTopicForNiche();
+      state.project.topic = picked.topic;
+      liveNewsContext = picked.newsContext || [];
       state.project.name = state.project.topic.slice(0, 44);
       $('topicInput').value = state.project.topic;
       $('projectTitleInput').value = state.project.name;
+      toast(picked.fromNews
+        ? `📰 Breaking News dipilih otomatis: "${state.project.topic}"`
+        : `🔥 Tren YouTube baru dipilih: "${state.project.topic}"`);
+    } else {
+      // User typed a custom topic — fetch live breaking news facts for that exact topic!
+      setRobotStage('st-script', 'running', 'Riset Berita Aktual...');
+      showBanner('🤖 1/5 • Meriset Fakta Berita Terbaru untuk Topikmu...', state.project.topic, 10);
+      try {
+        const trendData = await fetchOverseasTrends(state.project.topic, state.project.marketCode);
+        liveNewsContext = (trendData.breakingNews || []).slice(0, 6);
+      } catch {}
+    }
+    recordUsedTopic(state.project.topic);
+    if (liveNewsContext.length > 0) {
+      toast(`📰 ${liveNewsContext.length} berita aktual minggu ini disuntikkan ke narasi AI!`);
     }
 
-    // STAGE 1: Script & SEO AI
+    // STAGE 1: Script & SEO AI (Grounded in Live Breaking News!)
     setRobotStage('st-script', 'running', 'Menulis Script AI...');
-    showBanner('🤖 1/5 • Menulis Script Retensi Tinggi & SEO...', state.project.topic, 15);
+    showBanner('🤖 1/5 • Menulis Script Retensi Tinggi & Fakta Aktual...', state.project.topic, 15);
     const blueprint = await generateFullContentBlueprint({
       topic: state.project.topic,
       nicheId: state.project.nicheId,
@@ -423,10 +538,12 @@ async function runFullRobot(autoRenderAndUpload = true) {
       format: state.project.format,
       sceneCount: state.project.sceneCount,
       tone: state.project.tone,
+      newsContext: liveNewsContext,
     }, state.settings);
 
     state.project.language = 'en';
     state.project.source = blueprint.source;
+    if (blueprint.warning) toast(`⚠️ ${blueprint.warning}`);
     state.project.strategy = blueprint.strategy;
     state.project.scenes = blueprint.scenes;
     state.project.seo = { ...state.project.seo, ...blueprint.seo };
@@ -467,14 +584,27 @@ async function runFullRobot(autoRenderAndUpload = true) {
       updatePar();
     });
 
-    const visualJob = runParallelPool(scenes, 3, async (sc, i) => {
+    const usedBrollUrls = new Set();
+    let veoWarnShown = false;
+    const visMode = state.settings.visualProvider || 'ai-match';
+    const visConcurrency = visMode === 'veo' ? 2 : 3;
+    const visualJob = runParallelPool(scenes, visConcurrency, async (sc, i) => {
       try {
-        if (localBrollPool.length > 0) {
-          const clip = localBrollPool[i % localBrollPool.length];
-          sc.mediaUrl = clip.url;
-          sc.mediaType = clip.type;
+        // Automatically use local broll/ MP4 clips whenever user drops videos into broll/ (Zero API Key needed!)
+        // In hybrid mode, each local MP4 is used at most once, and remaining scenes smoothly fill with Modern HD visuals.
+        const useLocalClip = localBrollPool.length > 0 && visMode !== 'veo'
+          ? pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, visMode !== 'broll-first')
+          : null;
+
+        if (useLocalClip) {
+          sc.mediaUrl = useLocalClip.url;
+          sc.mediaType = useLocalClip.type;
         } else {
           const vis = await fetchSceneVisual(sc, state.settings, state.project.format);
+          if (vis.warning && !veoWarnShown) {
+            veoWarnShown = true;
+            toast(`💡 ${vis.warning}`);
+          }
           if (vis.url) {
             sc.mediaUrl = vis.url;
             sc.mediaType = vis.type;
@@ -483,7 +613,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
         }
       } catch (e) { console.warn('Visual err:', e); }
       mDone++;
-      setRobotStage('st-visual', mDone === total ? 'done' : 'running', `${mDone}/${total} Realistis`);
+      setRobotStage('st-visual', mDone === total ? 'done' : 'running', `${mDone}/${total} Pas Narasi`);
       updatePar();
     });
 
@@ -933,25 +1063,34 @@ function bindAllEvents() {
   $('btnGeneratePreviewOnly').addEventListener('click', () => runFullRobot(false));
 
   $('btnRobotAutoTrend').addEventListener('click', async () => {
-    toast('🔍 Robot sedang mencari tren viral YouTube US...');
-    const topic = await pickLiveViralTopicForNiche();
+    toast('🔍 Robot memindai Breaking News & Tren YouTube US...');
+    const picked = await pickLiveViralTopicForNiche();
+    const topic = picked?.topic || '';
     state.project.topic = topic;
     state.project.name = topic.slice(0, 44);
     $('topicInput').value = topic;
     $('projectTitleInput').value = state.project.name;
-    toast(`🔥 Topik Tren US dipilih: "${topic}"`);
+    toast(picked?.fromNews ? `📰 Breaking News dipilih: "${topic}"` : `🔥 Topik Tren US dipilih: "${topic}"`);
   });
 
   $('btnScanLiveTrendsQuick').addEventListener('click', async () => {
-    toast('🔍 Menarik tren live YouTube US...');
+    toast('🔍 Menarik Breaking News & tren YouTube US...');
     await pickLiveViralTopicForNiche();
-    toast('✅ Daftar ide tren US diperbarui!');
+    toast('✅ Daftar ide Breaking News (📰) & Tren US (⚡) diperbarui!');
   });
 
   $('projectTitleInput').addEventListener('input', e => { state.project.name = e.target.value; $('sidebarProjectName').textContent = e.target.value; });
   $('nicheSelect').addEventListener('change', e => { state.project.nicheId = e.target.value; });
   $('marketSelect').addEventListener('change', e => { state.project.marketCode = e.target.value; renderVideoSummary(); });
   $('subtitleStyleSelect').addEventListener('change', e => { state.project.subtitle.style = e.target.value; });
+  $('robotVisualModeSelect').addEventListener('change', e => {
+    state.settings.visualProvider = e.target.value;
+    $('cfgVisualProvider').value = e.target.value;
+    saveSettingsToStorage();
+    toast(e.target.value === 'veo'
+      ? '🎬 Mode Google Veo AI Video dipilih (memakai Gemini Key + Billing aktif).'
+      : (e.target.value === 'broll-first' ? '🎥 Mode Stok Video Kamera Asli (broll/ + Pexels) dipilih.' : '🎯 Mode AI Photorealistic 100% Pas Narasi (Gratis) dipilih.'));
+  });
   $('renderQualitySelect').addEventListener('change', e => { state.project.renderQuality = e.target.value; });
 
   // Studio & Preview
@@ -1042,14 +1181,17 @@ function bindAllEvents() {
   $('btnApplyLocalBrollPool').addEventListener('click', async () => {
     const clips = await fetchLocalBrollClips();
     if (!clips.length) { toast('Folder broll/ masih kosong! Klik "📁 Buka broll/" untuk memasukkan video .mp4 stok kamu.'); return; }
-    state.project.scenes.forEach((sc, i) => {
-      const c = clips[i % clips.length];
-      sc.mediaUrl = c.url;
-      sc.mediaType = c.type;
+    const used = new Set();
+    state.project.scenes.forEach(sc => {
+      const c = pickBestMatchingBroll(sc, clips, used);
+      if (c) {
+        sc.mediaUrl = c.url;
+        sc.mediaType = c.type;
+      }
     });
     renderAllViews();
     videoEngine.loadProject(state.project, state.videoMode);
-    toast(`🎞️ ${clips.length} video asli dari folder broll/ terpasang!`);
+    toast(`🧠 ${clips.length} klip folder broll/ dicocokkan otomatis dengan narasi tiap scene!`);
   });
 
   const openBrollDir = async () => {
@@ -1116,6 +1258,8 @@ function bindAllEvents() {
     state.settings.aiModel = $('cfgAiModel').value.trim() || 'gemini-3.5-flash-lite';
     state.settings.aiApiKey = $('cfgAiApiKey').value.trim();
     state.settings.ttsProvider = $('ttsProviderSelect').value;
+    state.settings.visualProvider = $('cfgVisualProvider').value;
+    $('robotVisualModeSelect').value = state.settings.visualProvider;
     state.settings.elevenLabsApiKey = $('cfgElevenKey').value.trim();
     state.settings.openaiTtsApiKey = $('cfgOpenAiTtsKey').value.trim();
     state.settings.pexelsApiKey = $('cfgPexelsKey').value.trim();
