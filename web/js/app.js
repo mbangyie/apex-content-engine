@@ -35,6 +35,23 @@ import {
 
 const SETTINGS_KEY = 'apex_content_engine_settings_v2';
 const USED_TOPICS_KEY = 'apex_used_topics_history_v1';
+const CLOUD_YT_CLIENT_KEY = 'apex_cloud_yt_client_id_v1';
+const CLOUD_YT_TOKEN_KEY = 'apex_cloud_yt_token_v1';
+
+function loadCloudYtToken() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CLOUD_YT_TOKEN_KEY) || 'null');
+    if (!raw || !raw.accessToken) return null;
+    if (raw.expiresAt && Date.now() > raw.expiresAt - 60000) return null;
+    return raw;
+  } catch { return null; }
+}
+function saveCloudYtToken(obj) {
+  localStorage.setItem(CLOUD_YT_TOKEN_KEY, JSON.stringify(obj));
+}
+function clearCloudYtToken() {
+  localStorage.removeItem(CLOUD_YT_TOKEN_KEY);
+}
 
 function loadUsedTopics() {
   try { return JSON.parse(localStorage.getItem(USED_TOPICS_KEY) || '[]'); } catch { return []; }
@@ -52,6 +69,7 @@ const state = {
   localVoices: [],
   videoMode: 'full',
   lastRenderedBundle: null,
+  cloudBlobs: new Map(),
   youtube: { connected: false, configured: false, channelTitle: '', clientId: '', redirectUri: '' },
   autoUploadDaemonTimer: null,
   currentReviewFolder: '',
@@ -320,11 +338,77 @@ async function checkServerHealth() {
   }
 }
 
+async function handleCloudYouTubeOAuthReturn() {
+  const hash = window.location.hash || '';
+  if (!hash.includes('access_token=')) return false;
+  const params = new URLSearchParams(hash.replace(/^#/, ''));
+  const accessToken = params.get('access_token');
+  const expiresIn = Number(params.get('expires_in') || 3600);
+  if (!accessToken) return false;
+  history.replaceState(null, '', window.location.pathname + window.location.search);
+
+  let channelTitle = 'YouTube Channel';
+  let channelId = '';
+  try {
+    const chRes = await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (chRes.ok) {
+      const chData = await chRes.json();
+      const item = chData?.items?.[0];
+      if (item) {
+        channelTitle = item.snippet?.title || channelTitle;
+        channelId = item.id || '';
+      }
+    }
+  } catch {}
+
+  saveCloudYtToken({
+    accessToken,
+    expiresAt: Date.now() + expiresIn * 1000,
+    channelTitle,
+    channelId,
+  });
+  toast(`🟢 YouTube HP berhasil terhubung: ${channelTitle}!`);
+  return true;
+}
+
 async function refreshYouTubeStatus() {
   const sidePill = $('sidebarYtPill');
+  const badge = $('ytConnectionBadge');
+
+  // CLOUD / HP MODE: Direct Browser Google OAuth 2.0 + Resumable YouTube Upload!
   if (!state.serverOnline || state.runtimeMode !== 'local') {
-    $('ytConnectionBadge').textContent = '☁️ Mode Cloud (Download & Upload HP)';
-    sidePill.innerHTML = `<span class="dot online"></span><span>Mode Cloud HP</span>`;
+    const cloudRedirect = `${window.location.origin}/`;
+    if ($('ytRedirectUriInput')) $('ytRedirectUriInput').value = cloudRedirect;
+    const savedClientId = localStorage.getItem(CLOUD_YT_CLIENT_KEY) || '';
+    if (savedClientId && $('ytClientIdInput') && !$('ytClientIdInput').value) {
+      $('ytClientIdInput').value = savedClientId;
+    }
+
+    const tok = loadCloudYtToken();
+    if (tok) {
+      state.youtube = { connected: true, configured: true, channelTitle: tok.channelTitle, channelId: tok.channelId, clientId: savedClientId, redirectUri: cloudRedirect, cloud: true };
+      badge.className = 'badge badge-green';
+      badge.textContent = `🟢 HP Terhubung: ${tok.channelTitle || 'YouTube'}`;
+      $('btnConnectYouTube').textContent = '🔄 Perbarui Login YouTube';
+      $('btnDisconnectYouTube').classList.remove('hidden');
+      sidePill.innerHTML = `<span class="dot online"></span><span>YT HP: ${(tok.channelTitle || 'Connected').slice(0, 15)}</span>`;
+      if (tok.channelTitle && (!state.project.channelHandle || state.project.channelHandle === '@ApexAIWealth')) {
+        const cleanHandle = '@' + tok.channelTitle.split(',')[0].replace(/[^a-zA-Z0-9]/g, '').slice(0, 22);
+        if (cleanHandle.length > 2) {
+          state.project.channelHandle = cleanHandle;
+          $('channelHandleInput').value = cleanHandle;
+        }
+      }
+    } else {
+      state.youtube = { connected: false, configured: !!savedClientId, channelTitle: '', clientId: savedClientId, redirectUri: cloudRedirect, cloud: true };
+      badge.className = 'badge badge-cyan';
+      badge.textContent = '⚪ Hubungkan YouTube HP (Cukup Client ID)';
+      $('btnConnectYouTube').textContent = '🔗 Hubungkan YouTube dari HP';
+      $('btnDisconnectYouTube').classList.add('hidden');
+      sidePill.innerHTML = `<span class="dot offline"></span><span>YT HP: Belum Login</span>`;
+    }
     return;
   }
   try {
@@ -403,8 +487,8 @@ function hydrateSettingsUI() {
   $('cfgAiApiKey').value = state.settings.aiApiKey;
   $('ttsProviderSelect').value = state.settings.ttsProvider;
   $('bgmStyleSelect').value = state.project.bgmStyle;
-  $('cfgVisualProvider').value = state.settings.visualProvider || 'ai-match';
-  $('robotVisualModeSelect').value = state.settings.visualProvider || 'ai-match';
+  if ($('cfgVisualProvider')) $('cfgVisualProvider').value = state.settings.visualProvider || 'ai-match';
+  if ($('robotVisualModeSelect')) $('robotVisualModeSelect').value = state.settings.visualProvider || 'ai-match';
   $('cfgElevenKey').value = state.settings.elevenLabsApiKey;
   $('cfgOpenAiTtsKey').value = state.settings.openaiTtsApiKey;
   $('cfgPexelsKey').value = state.settings.pexelsApiKey;
@@ -696,8 +780,10 @@ async function executeRender(mode, autoUploadIfStandalone = true) {
     await saveBlobToDisk(slug, `${slug}.vtt`, exportVTT(cues));
 
     await refreshThumbnail();
+    let renderedThumbBlob = null;
     await new Promise(resolve => {
       $('thumbnailCanvas').toBlob(async blob => {
+        renderedThumbBlob = blob || null;
         if (blob) await saveBlobToDisk(slug, thumbFilename, blob);
         resolve();
       }, 'image/png');
@@ -710,6 +796,12 @@ async function executeRender(mode, autoUploadIfStandalone = true) {
       thumbnailFilename: thumbFilename,
       srtFilename,
       stage: 'ready_to_upload',
+    });
+    // Keep binary Blobs in memory so HP/Cloud mode can upload straight to YouTube without server disk!
+    state.cloudBlobs.set(entry.id, {
+      videoBlob: result.blob,
+      thumbBlob: renderedThumbBlob,
+      mimeType: result.mimeType || 'video/webm',
     });
 
     state.lastRenderedBundle = entry;
@@ -759,27 +851,145 @@ async function uploadQueueItemToYouTube(itemId) {
       item.timeWib = fresh.timeWib;
     }
 
-    const res = await fetch('/api/youtube/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        folder: item.folder,
-        videoFilename: item.videoFilename,
-        thumbnailFilename: item.thumbnailFilename || '',
-        title: item.title,
-        description: item.description || '',
-        tags: item.tags || [],
-        language: 'en',
-        publishAtIso: publishIso,
+    let uploadData = null;
+
+    if (state.runtimeMode !== 'local') {
+      // DIRECT CLOUD / HP RESUMABLE UPLOAD STRAIGHT TO YOUTUBE DATA API v3!
+      const tok = loadCloudYtToken();
+      if (!tok?.accessToken) {
+        await refreshYouTubeStatus();
+        throw new Error('Sesi login YouTube HP habis (60 menit). Klik "Hubungkan YouTube dari HP" di Tab 3 lalu coba lagi.');
+      }
+      const mediaPack = state.cloudBlobs.get(item.id);
+      if (!mediaPack?.videoBlob) {
+        throw new Error('File video belum ada di memori HP (karena halaman sempat di-refresh). Silakan klik Render ulang lalu langsung Upload.');
+      }
+
+      const snippet = {
+        title: String(item.title || 'APEX Viral Video').slice(0, 100),
+        description: String(item.description || ''),
+        tags: Array.isArray(item.tags) ? item.tags.slice(0, 30) : [],
         categoryId: '22',
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+        defaultLanguage: 'en',
+        defaultAudioLanguage: 'en',
+      };
+      const statusObj = {
+        privacyStatus: 'private',
+        publishAt: publishIso,
+        selfDeclaredMadeForKids: false,
+      };
+
+      // Step 1: Initialize Resumable Upload Session (Direct CORS first -> Netlify Function fallback)
+      let uploadUrl = '';
+      try {
+        const directInit = await fetch(
+          'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tok.accessToken}`,
+              'Content-Type': 'application/json; charset=UTF-8',
+              'X-Upload-Content-Type': mediaPack.mimeType || 'video/webm',
+              'X-Upload-Content-Length': String(mediaPack.videoBlob.size),
+            },
+            body: JSON.stringify({ snippet, status: statusObj }),
+          }
+        );
+        if (directInit.ok) {
+          uploadUrl = directInit.headers.get('location') || directInit.headers.get('Location') || '';
+        } else if (directInit.status === 401) {
+          clearCloudYtToken();
+          await refreshYouTubeStatus();
+          throw new Error('Token YouTube kedaluwarsa. Klik "Hubungkan YouTube dari HP" di Tab 3.');
+        }
+      } catch (e) {
+        if (String(e.message || '').includes('kedaluwarsa')) throw e;
+      }
+
+      if (!uploadUrl) {
+        const fnRes = await fetch('/api/youtube/cloud-upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'init_upload',
+            accessToken: tok.accessToken,
+            title: snippet.title,
+            description: snippet.description,
+            tags: snippet.tags,
+            language: 'en',
+            publishAtIso: publishIso,
+            categoryId: '22',
+            mimeType: mediaPack.mimeType || 'video/webm',
+            fileSize: mediaPack.videoBlob.size,
+          }),
+        });
+        const fnData = await fnRes.json();
+        if (!fnRes.ok || !fnData.uploadUrl) {
+          throw new Error(fnData.error || `Gagal memulai upload YouTube (${fnRes.status})`);
+        }
+        uploadUrl = fnData.uploadUrl;
+      }
+
+      // Step 2: Upload binary video straight from HP browser to YouTube servers (zero Netlify size limit!)
+      toast('🚀 Mengupload video langsung dari HP ke YouTube...');
+      const putRes = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': mediaPack.mimeType || 'video/webm',
+        },
+        body: mediaPack.videoBlob,
+      });
+      const putJson = await putRes.json().catch(() => ({}));
+      if (!putRes.ok || !putJson.id) {
+        throw new Error(putJson?.error?.message || `Upload binary gagal (${putRes.status})`);
+      }
+
+      // Step 3: Upload Custom Thumbnail PNG if available
+      if (mediaPack.thumbBlob) {
+        try {
+          await fetch(
+            `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(putJson.id)}&uploadType=media`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${tok.accessToken}`,
+                'Content-Type': 'image/png',
+              },
+              body: mediaPack.thumbBlob,
+            }
+          );
+        } catch {}
+      }
+
+      uploadData = {
+        ok: true,
+        videoId: putJson.id,
+        studioUrl: `https://studio.youtube.com/video/${putJson.id}/edit`,
+      };
+    } else {
+      const res = await fetch('/api/youtube/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          folder: item.folder,
+          videoFilename: item.videoFilename,
+          thumbnailFilename: item.thumbnailFilename || '',
+          title: item.title,
+          description: item.description || '',
+          tags: item.tags || [],
+          language: 'en',
+          publishAtIso: publishIso,
+          categoryId: '22',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+      uploadData = data;
+    }
 
     item.stage = 'scheduled_on_youtube';
-    item.youtubeVideoId = data.videoId;
-    item.youtubeStudioUrl = data.studioUrl;
+    item.youtubeVideoId = uploadData.videoId;
+    item.youtubeStudioUrl = uploadData.studioUrl;
     saveScheduleQueue(items);
     renderScheduleQueue();
     toast(`✅ Terupload & Terjadwal di YouTube (${item.dateStr} ${item.timeWib})!`);
@@ -1083,14 +1293,16 @@ function bindAllEvents() {
   $('nicheSelect').addEventListener('change', e => { state.project.nicheId = e.target.value; });
   $('marketSelect').addEventListener('change', e => { state.project.marketCode = e.target.value; renderVideoSummary(); });
   $('subtitleStyleSelect').addEventListener('change', e => { state.project.subtitle.style = e.target.value; });
-  $('robotVisualModeSelect').addEventListener('change', e => {
-    state.settings.visualProvider = e.target.value;
-    $('cfgVisualProvider').value = e.target.value;
-    saveSettingsToStorage();
-    toast(e.target.value === 'veo'
-      ? '🎬 Mode Google Veo AI Video dipilih (memakai Gemini Key + Billing aktif).'
-      : (e.target.value === 'broll-first' ? '🎥 Mode Stok Video Kamera Asli (broll/ + Pexels) dipilih.' : '🎯 Mode AI Photorealistic 100% Pas Narasi (Gratis) dipilih.'));
-  });
+  if ($('robotVisualModeSelect')) {
+    $('robotVisualModeSelect').addEventListener('change', e => {
+      state.settings.visualProvider = e.target.value;
+      if ($('cfgVisualProvider')) $('cfgVisualProvider').value = e.target.value;
+      saveSettingsToStorage();
+      toast(e.target.value === 'veo'
+        ? '🎬 Mode Google Veo AI Video dipilih (memakai Gemini Key + Billing aktif).'
+        : (e.target.value === 'broll-first' ? '🎥 Mode Stok Video Kamera Asli (broll/ + Pexels) dipilih.' : '🎯 Mode AI Photorealistic 100% Pas Narasi (Gratis) dipilih.'));
+    });
+  }
   $('renderQualitySelect').addEventListener('change', e => { state.project.renderQuality = e.target.value; });
 
   // Studio & Preview
@@ -1227,10 +1439,24 @@ function bindAllEvents() {
   });
   document.querySelectorAll('.copy-btn').forEach(b => b.addEventListener('click', () => { navigator.clipboard.writeText($(b.dataset.copy).value); toast('Disalin!'); }));
 
-  // YouTube OAuth & Auto-Upload Daemon
+  // YouTube OAuth & Auto-Upload Daemon (Supports BOTH Local PC & Mobile HP Cloud!)
   $('btnConnectYouTube').addEventListener('click', async () => {
     const clientId = $('ytClientIdInput').value.trim();
     const clientSecret = $('ytClientSecretInput').value.trim();
+
+    if (state.runtimeMode !== 'local') {
+      if (!clientId) {
+        toast('Isi Google OAuth Client ID dulu (di HP tidak butuh Client Secret).');
+        return;
+      }
+      localStorage.setItem(CLOUD_YT_CLIENT_KEY, clientId);
+      const redirectUri = `${window.location.origin}/`;
+      const scope = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
+      const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=token&scope=${encodeURIComponent(scope)}&include_granted_scopes=true&prompt=select_account`;
+      window.location.href = authUrl;
+      return;
+    }
+
     if (!clientId || !clientSecret) { toast('Isi Client ID & Client Secret dulu.'); return; }
     const res = await fetch('/api/youtube/oauth/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId, clientSecret }) });
     const data = await res.json();
@@ -1238,6 +1464,12 @@ function bindAllEvents() {
     else toast(data.error || 'Gagal OAuth');
   });
   $('btnDisconnectYouTube').addEventListener('click', async () => {
+    if (state.runtimeMode !== 'local') {
+      clearCloudYtToken();
+      await refreshYouTubeStatus();
+      toast('Koneksi YouTube HP diputuskan.');
+      return;
+    }
     await fetch('/api/youtube/disconnect', { method: 'POST' });
     await refreshYouTubeStatus();
     toast('Koneksi YouTube diputuskan.');
@@ -1258,8 +1490,8 @@ function bindAllEvents() {
     state.settings.aiModel = $('cfgAiModel').value.trim() || 'gemini-3.5-flash-lite';
     state.settings.aiApiKey = $('cfgAiApiKey').value.trim();
     state.settings.ttsProvider = $('ttsProviderSelect').value;
-    state.settings.visualProvider = $('cfgVisualProvider').value;
-    $('robotVisualModeSelect').value = state.settings.visualProvider;
+    if ($('cfgVisualProvider')) state.settings.visualProvider = $('cfgVisualProvider').value;
+    if ($('robotVisualModeSelect')) $('robotVisualModeSelect').value = state.settings.visualProvider;
     state.settings.elevenLabsApiKey = $('cfgElevenKey').value.trim();
     state.settings.openaiTtsApiKey = $('cfgOpenAiTtsKey').value.trim();
     state.settings.pexelsApiKey = $('cfgPexelsKey').value.trim();
@@ -1296,7 +1528,9 @@ async function init() {
   populateDropdowns();
   hydrateSettingsUI();
   bindAllEvents();
+  const returnedFromYtOAuth = await handleCloudYouTubeOAuthReturn();
   await checkServerHealth();
+  if (returnedFromYtOAuth) switchTab('upload');
   // Seed initial clean blueprint silently so Studio preview is ready right away
   const bp = await generateFullContentBlueprint({
     topic: state.project.topic,
