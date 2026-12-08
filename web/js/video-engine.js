@@ -255,15 +255,21 @@ export class VideoStudioEngine {
     const vid = scene.mediaType === 'video' && scene.mediaUrl ? this.videoCache.get(scene.mediaUrl) : null;
     const img = scene.mediaType !== 'video' && scene.mediaUrl ? this.imageCache.get(scene.mediaUrl) : null;
 
+    // Dynamic editorial pacing: Scene 0 Hook gets energetic momentum, mid scenes get silky cinema glide, climax gets pull-back reveal
+    const isHook = index === 0;
+    const isClimax = index === this.activeScenes.length - 1;
+    const motionMode = isHook ? 'zoom-in' : (isClimax ? 'zoom-out' : (scene.motion || 'zoom-in'));
+    const intensity = isHook ? 1.25 : 0.92;
+
     if (vid && vid.readyState >= 2) {
       vid.muted = true;
       vid.volume = 0;
       if ((this.isPlaying || this.isRendering) && vid.paused) {
         vid.play().catch(() => {});
       }
-      this.drawOrganicMedia(ctx, vid, vid.videoWidth || w, vid.videoHeight || h, w, h, scene.motion || 'zoom-in', progress, t);
+      this.drawOrganicMedia(ctx, vid, vid.videoWidth || w, vid.videoHeight || h, w, h, motionMode, progress, t, intensity);
     } else if (img) {
-      this.drawOrganicMedia(ctx, img, img.width, img.height, w, h, scene.motion || 'zoom-in', progress, t);
+      this.drawOrganicMedia(ctx, img, img.width, img.height, w, h, motionMode, progress, t, intensity);
     } else {
       ctx.filter = 'none';
       this.drawProceduralCinemaBackdrop(ctx, w, h, accent, t, index);
@@ -271,7 +277,7 @@ export class VideoStudioEngine {
     ctx.restore();
   }
 
-  drawOrganicMedia(ctx, mediaEl, mediaW, mediaH, w, h, motion, progress, t) {
+  drawOrganicMedia(ctx, mediaEl, mediaW, mediaH, w, h, motion, progress, t, intensity = 1) {
     const mediaRatio = mediaW / mediaH;
     const canvasRatio = w / h;
     let baseW, baseH;
@@ -284,23 +290,23 @@ export class VideoStudioEngine {
     }
 
     const ease = progress * progress * (3 - 2 * progress);
-    const driftX = Math.sin(t * 0.65) * w * 0.008;
-    const driftY = Math.cos(t * 0.52) * h * 0.006;
+    const driftX = Math.sin(t * 0.65) * w * 0.007 * intensity;
+    const driftY = Math.cos(t * 0.52) * h * 0.005 * intensity;
 
-    let scale = 1.07;
+    let scale = 1.08;
     let offsetX = driftX;
     let offsetY = driftY;
 
     if (motion === 'zoom-in') {
-      scale = 1.03 + ease * 0.13;
+      scale = 1.03 + ease * 0.12 * intensity;
     } else if (motion === 'zoom-out') {
-      scale = 1.16 - ease * 0.12;
+      scale = 1.16 - ease * 0.11 * intensity;
     } else if (motion === 'pan-right') {
-      scale = 1.14;
-      offsetX += (ease - 0.5) * w * 0.10;
+      scale = 1.15;
+      offsetX += (ease - 0.5) * w * 0.095 * intensity;
     } else if (motion === 'pan-left') {
-      scale = 1.14;
-      offsetX += (0.5 - ease) * w * 0.10;
+      scale = 1.15;
+      offsetX += (0.5 - ease) * w * 0.095 * intensity;
     }
 
     const drawW = baseW * scale;
