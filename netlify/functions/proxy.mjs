@@ -1,5 +1,6 @@
 const ALLOWED_HOSTS = new Set([
   "generativelanguage.googleapis.com",
+  "storage.googleapis.com",
   "api.openai.com",
   "api.elevenlabs.io",
   "api.groq.com",
@@ -13,6 +14,10 @@ const ALLOWED_HOSTS = new Set([
   "commons.wikimedia.org",
   "upload.wikimedia.org",
   "thumb.wikimedia.org",
+  "en.wikipedia.org",
+  "images.unsplash.com",
+  "picsum.photos",
+  "fastly.picsum.photos",
   "image.pollinations.ai",
   "suggestqueries.google.com",
   "api.mymemory.translated.net",
