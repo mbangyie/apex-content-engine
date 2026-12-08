@@ -147,8 +147,12 @@
               </select>
             </div>
             <div class="field">
-              <label>Gaya Subtitle Viral</label>
-              <select id="subtitleStyleSelect"></select>
+              <label>Mesin Visual (Kesesuaian Narasi)</label>
+              <select id="robotVisualModeSelect">
+                <option value="ai-match" selected>🎯 AI Photorealistic 100% Pas Narasi (Gratis)</option>
+                <option value="veo">🎬 Google Veo AI Video (Text-to-Video • Billing)</option>
+                <option value="broll-first">🎥 Stok Video Kamera Asli (broll/ + Pexels)</option>
+              </select>
             </div>
             <div class="field">
               <label>Resolusi Render</label>
@@ -444,6 +448,18 @@
               <div class="field">
                 <label>Musik Latar Bebas Copyright</label>
                 <select id="bgmStyleSelect"></select>
+              </div>
+              <div class="field">
+                <label>Gaya Subtitle Viral</label>
+                <select id="subtitleStyleSelect"></select>
+              </div>
+              <div class="field">
+                <label>Mesin Visual Default</label>
+                <select id="cfgVisualProvider">
+                  <option value="ai-match">🎯 AI Photorealistic 100% Pas Narasi (Gratis)</option>
+                  <option value="veo">🎬 Google Veo AI Video (Text-to-Video • Billing)</option>
+                  <option value="broll-first">🎥 Stok Video Kamera Asli (broll/ + Pexels)</option>
+                </select>
               </div>
               <div class="field">
                 <label>ElevenLabs API Key (Opsional)</label>
