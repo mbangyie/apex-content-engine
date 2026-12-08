@@ -36,12 +36,14 @@ export default async (req) => {
         status.publishAt = payload.publishAtIso;
       }
 
+      const reqOrigin = req.headers.get("origin") || "https://apex-studio-mbang.netlify.app";
       const initRes = await fetch(
         "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
         {
           method: "POST",
           headers: {
             Authorization: `Bearer ${accessToken}`,
+            Origin: reqOrigin,
             "Content-Type": "application/json; charset=UTF-8",
             "X-Upload-Content-Type": payload.mimeType || "video/webm",
             ...(payload.fileSize ? { "X-Upload-Content-Length": String(payload.fileSize) } : {}),
