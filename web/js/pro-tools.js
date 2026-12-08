@@ -138,6 +138,14 @@ export function saveScheduleQueue(items) {
   localStorage.setItem(SCHEDULE_KEY, JSON.stringify(items));
 }
 
+function truncateCleanWords(str, maxLen) {
+  const s = String(str || '').trim();
+  if (s.length <= maxLen) return s;
+  const cut = s.slice(0, maxLen);
+  const lastSpace = cut.lastIndexOf(' ');
+  return (lastSpace > 20 ? cut.slice(0, lastSpace) : cut).replace(/[\(\[\-:,]+$/, '').trim();
+}
+
 export function addUploadReadyBundleToQueue(project, bundleInfo = {}) {
   const items = loadScheduleQueue();
   const market = project.marketCode || 'US';
@@ -150,9 +158,10 @@ export function addUploadReadyBundleToQueue(project, bundleInfo = {}) {
     : computeNextGoldenPrimeSlot(market, items);
 
   const isShort = bundleInfo.mode === 'shorts';
+  const baseTitle = project.seo?.selectedTitle || project.name || project.topic;
   const rawTitle = isShort
-    ? `${(project.seo?.selectedTitle || project.name).slice(0, 86)} #shorts`
-    : (project.seo?.selectedTitle || project.name || project.topic);
+    ? `${truncateCleanWords(baseTitle, 88)} #shorts`
+    : truncateCleanWords(baseTitle, 98);
 
   const entry = {
     id: `sched_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,

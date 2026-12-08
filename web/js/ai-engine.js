@@ -53,31 +53,45 @@ async function callLLM(settings, systemPrompt, userPrompt) {
   }
 
   if (provider === 'gemini') {
-    const model = settings.aiModel || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await proxyFetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: {
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `${systemPrompt}\n\n${userPrompt}\n\nIMPORTANT: Return ONLY raw valid JSON matching the exact schema requested.` }],
+    const requested = (settings.aiModel || '').trim();
+    const candidateModels = Array.from(new Set([
+      requested && requested !== 'gemini-2.5-flash' ? requested : 'gemini-3.5-flash-lite',
+      'gemini-3.5-flash-lite',
+      'gemini-3.0-flash',
+      'gemini-2.5-flash-lite',
+    ]));
+
+    let lastErr = '';
+    for (const model of candidateModels) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await proxyFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: {
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: `${systemPrompt}\n\n${userPrompt}\n\nIMPORTANT: Return ONLY raw valid JSON matching the exact schema requested.` }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.75,
+            responseMimeType: 'application/json',
           },
-        ],
-        generationConfig: {
-          temperature: 0.75,
-          responseMimeType: 'application/json',
         },
-      },
-    });
-    if (!res.ok) {
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parsed = extractJsonFromText(text);
+        if (parsed && typeof parsed === 'object') parsed.__usedModel = model;
+        return parsed;
+      }
       const errText = await res.text();
-      throw new Error(`Gemini API Error (${res.status}): ${errText.slice(0, 220)}`);
+      lastErr = `Gemini API Error (${res.status}): ${errText.slice(0, 220)}`;
+      if (res.status !== 404) break; // Only auto-retry next model on 404 model-unavailable
     }
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    return extractJsonFromText(text);
+    throw new Error(lastErr || 'Gemini API call failed');
   }
 
   const endpoints = {
@@ -126,49 +140,55 @@ function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCou
     {
       label: '01 • VIRAL HOOK (0-3s)',
       headline: 'THE HIDDEN SHIFT',
-      narration: `Stop scrolling for ten seconds, because almost everyone is completely misunderstanding ${cleanTopic}. What looks ordinary on the surface is actually reshaping how the top one percent win right now.`,
-      visualPrompt: `photorealistic 35mm cinema still representing ${cleanTopic}, natural golden hour lighting, shallow depth of field, documentary film`,
-      stockKeyword: `${cleanTopic.split(' ').slice(0, 2).join(' ')} cinematic`,
+      narration: `Stop scrolling right now, because almost everyone is completely misunderstanding ${cleanTopic}. What looks ordinary today is quietly separating the top one percent from everyone else.`,
+      visualPrompt: `photorealistic 35mm documentary close-up of a focused young entrepreneur reacting with surprise looking at laptop screen in a sunlit modern New York loft, real human emotion, natural cinema lighting`,
+      stockKeyword: `person surprised looking laptop`,
+      fallbackKeyword: `entrepreneur working office`,
       accentColor: niche.palette[1],
     },
     {
       label: '02 • CURIOSITY GAP',
       headline: 'WHY 95% MISS THIS',
-      narration: `Here is the uncomfortable truth nobody talks about. Most people chase surface-level tactics around ${cleanTopic}, while ignoring the underlying system that quietly compounds results every single week.`,
-      visualPrompt: `photorealistic candid shot of modern analytical workspace, natural window lighting, film grain, 8k editorial photography`,
-      stockKeyword: `business strategy modern office`,
+      narration: `Most people chase surface-level tricks around ${cleanTopic}, while completely ignoring the real system that compounds results every single week.`,
+      visualPrompt: `photorealistic candid documentary shot of diverse professionals walking rapidly through a busy downtown Manhattan street during golden hour, cinematic shallow depth of field, real people in motion`,
+      stockKeyword: `people walking busy city street`,
+      fallbackKeyword: `business people walking`,
       accentColor: niche.palette[2],
     },
     {
       label: '03 • PATTERN INTERRUPT',
       headline: 'THE REAL MECHANISM',
-      narration: `Look closely at how international top performers approach ${cleanTopic}. Instead of working harder, they engineer leverage: high-retention hooks, data-driven decisions, and asymmetric upside.`,
-      visualPrompt: `real aerial drone cinematography of modern city skyline at dusk, warm golden lights, anamorphic lens flare, photorealistic`,
-      stockKeyword: `city skyline night timelapse`,
+      narration: `Watch how top performers approach ${cleanTopic}. Instead of working harder, they build leverage using smart automation, sharp hooks, and asymmetric upside.`,
+      visualPrompt: `photorealistic Netflix documentary shot of two strategists analyzing live financial charts together at a warm studio glass table, real human interaction, natural window light`,
+      stockKeyword: `business team discussing laptop`,
+      fallbackKeyword: `people meeting modern office`,
       accentColor: niche.palette[1],
     },
     {
       label: '04 • PROOF & BREAKDOWN',
       headline: 'THE 3-STEP BLUEPRINT',
-      narration: `First, isolate the single highest-leverage metric that drives audience attention. Second, eliminate every wasted second that causes viewers to drop off. Third, turn every core asset into multi-platform distribution.`,
-      visualPrompt: `photorealistic close-up of filmmaker and strategist working at studio desk, warm tungsten key light, Netflix documentary style`,
-      stockKeyword: `creator studio desk laptop`,
+      narration: `Step one: lock onto the highest-value metric. Step two: cut every boring second. Step three: multiply one winning idea across every global feed.`,
+      visualPrompt: `photorealistic over-the-shoulder cinema shot of a creator editing video and writing strategy on dual monitors in a cozy warm studio, real hands typing, realistic film grain`,
+      stockKeyword: `person typing laptop studio desk`,
+      fallbackKeyword: `creator working computer`,
       accentColor: niche.palette[2],
     },
     {
       label: '05 • SURPRISING TWIST',
       headline: 'THE UNFAIR ADVANTAGE',
-      narration: `And here is the twist that changes everything: once this flywheel starts spinning around ${cleanTopic}, the algorithm stops treating you like a beginner and starts pushing your work to high-value audiences worldwide.`,
-      visualPrompt: `photorealistic cinematic wide shot of earth horizon and glowing global cities from orbit, ultra realistic documentary film`,
-      stockKeyword: `earth night space lights`,
+      narration: `Once this flywheel locks in around ${cleanTopic}, the algorithm stops hiding your work and starts pushing it to high-value audiences worldwide.`,
+      visualPrompt: `photorealistic cinematic medium shot of a confident founder standing by a skyscraper window overlooking London skyline at sunset, warm golden rim light, documentary realism`,
+      stockKeyword: `confident person looking city window`,
+      fallbackKeyword: `successful entrepreneur skyline`,
       accentColor: niche.palette[1],
     },
     {
       label: '06 • MONETIZATION & CTA',
       headline: 'YOUR NEXT MOVE',
-      narration: `Save this breakdown before it disappears from your feed. Comment "BLUEPRINT" below if you want part two, and subscribe right now so you never miss the next high-leverage deep dive.`,
-      visualPrompt: `photorealistic warm luxury minimal studio silhouette with natural sunlight rays through tall windows, 35mm film photography`,
-      stockKeyword: `sunlight luxury architecture minimal`,
+      narration: `Save this breakdown before it vanishes from your feed. Comment "BLUEPRINT" below for part two, and subscribe now so you never miss the next deep dive.`,
+      visualPrompt: `photorealistic warm close-up of a smiling creator speaking passionately into a broadcast podcast microphone in a cinematic studio, authentic human connection, 35mm lens`,
+      stockKeyword: `person talking podcast microphone studio`,
+      fallbackKeyword: `person smiling coffee shop laptop`,
       accentColor: niche.palette[2],
     },
   ];
@@ -186,6 +206,7 @@ function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCou
       narration: base.narration,
       visualPrompt: base.visualPrompt,
       stockKeyword: base.stockKeyword,
+      fallbackKeyword: base.fallbackKeyword || 'people working modern office',
       motion: motions[i % motions.length],
       accentColor: base.accentColor,
       duration: estDuration,
@@ -229,10 +250,6 @@ function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCou
     '',
     `In this deep dive, we break down the real strategy behind ${cleanTopic} — engineered specifically for high-retention global audiences (${market.name}).`,
     '',
-    `🚀 FREE RESOURCES & TOOLS MENTIONED:`,
-    `► Recommended Tool #1 (Affiliate Link): https://yourlink.com/tool1`,
-    `► Free Checklist & Template: https://yourlink.com/blueprint`,
-    '',
     `⏱️ TIMESTAMPS / CHAPTERS:`,
     ...chapters,
     '',
@@ -241,7 +258,7 @@ function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCou
     `• The exact 3-step retention framework used by top Tier-1 channels`,
     `• How to scale one idea across Long-form + Shorts automatically`,
     '',
-    `📩 Business & Sponsorships: business@yourchannel.com`,
+    `⚠️ Educational Disclaimer: This video is for informational and educational purposes only.`,
     '',
     `#${cleanTopic.replace(/[^a-zA-Z0-9]/g, '').slice(0, 22)} #${niche.id.replace(/-/g, '')} #YouTubeGrowth #Monetization`,
   ].join('\n');
@@ -274,17 +291,22 @@ export async function generateFullContentBlueprint(params, settings) {
   const { topic, nicheId, marketCode, format, sceneCount, tone } = params;
   const niche = HIGH_RPM_NICHES.find(n => n.id === nicheId) || HIGH_RPM_NICHES[0];
   const market = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
+  const count = Math.max(4, Math.min(18, Number(sceneCount) || 6));
+  const isMidRollDeep = count >= 12;
+  const wordRule = isMidRollDeep
+    ? 'Rich documentary narration (55-85 words per scene so the full video builds strong 5-8+ minute Watch Time for YouTube Mid-Roll AdSense, conversational English, no stage directions)'
+    : 'Tight, natural spoken human voiceover (16-28 words = ideal 5-9 second high-retention viral beat, conversational English, no stage directions)';
 
   const systemPrompt = `You are APEX, an elite international YouTube & TikTok viral strategist, retention scriptwriter, and monetization architect targeting Tier-1 English-speaking markets (${market.name}, high RPM).
-Engineer photorealistic, natural, human-feeling documentary scripts with high CTR, 3-second hook retention, and zero policy risk.`;
+Engineer photorealistic, natural, human-feeling documentary scripts with high CTR, 3-second hook retention, and zero policy risk. NEVER include fake placeholder URLs like [Insert Link] or duplicate timestamps in descriptions.`;
 
   const userPrompt = `Create a complete production blueprint for this topic:
 - Topic: "${topic}"
 - High-RPM Niche: "${niche.name}" (Est. RPM $${niche.rpmRange[0]}-$${niche.rpmRange[1]})
 - Target Market: ${market.name} (Write ALL script narration, titles, subtitles, descriptions in natural, punchy conversational international English!)
-- Format: ${format === '9:16' ? 'Vertical Short-Form (Shorts/TikTok/Reels, punchy 35-55s)' : 'Horizontal YouTube Long-form + auto-repurposable Shorts highlights'}
+- Format: ${format === '9:16' ? 'Vertical Short-Form (Shorts/TikTok/Reels, punchy 35-55s)' : (isMidRollDeep ? 'Deep AdSense Mid-Roll Documentary (16:9 Long-Form + Shorts highlights)' : 'Horizontal YouTube Long-form + auto-repurposable Shorts highlights')}
 - Tone: ${tone || 'Cinematic natural documentary storytelling'}
-- Number of Scenes: ${sceneCount || 6}
+- Exact Number of Scenes: ${count}
 
 Return strictly valid JSON with this exact shape:
 {
@@ -298,21 +320,21 @@ Return strictly valid JSON with this exact shape:
     {
       "label": "01 • VIRAL HOOK",
       "headline": "SHORT 2-4 WORD ON-SCREEN TEXT",
-      "narration": "Natural spoken human voiceover (20-45 words, conversational English, smooth rhythm, no stage directions)",
-      "visualPrompt": "Photorealistic 35mm cinema photography prompt, natural lighting, documentary realism, no text",
-      "stockKeyword": "2-3 simple English keywords for stock B-roll video search",
+      "narration": "${wordRule}",
+      "visualPrompt": "Photorealistic 35mm Netflix documentary shot featuring REAL PEOPLE in authentic action/emotion (e.g. entrepreneur, crowd, creator, reaction, real life environment — AVOID empty abstract backgrounds), natural lighting, no text",
+      "stockKeyword": "2-3 concrete English keywords showing real people or real-life action for HD stock video search (e.g. 'person working laptop', 'people walking city', 'founder talking office')",
       "motion": "zoom-in | zoom-out | pan-left | pan-right",
       "includeInShorts": true
     }
   ],
   "seo": {
     "titles": [
-      { "text": "High CTR viral title 1 (45-65 chars)", "ctrScore": 94 },
+      { "text": "High CTR viral title 1 (45-68 chars)", "ctrScore": 94 },
       { "text": "High CTR viral title 2", "ctrScore": 91 },
       { "text": "High CTR viral title 3", "ctrScore": 89 }
     ],
     "selectedTitle": "Best title from above",
-    "description": "Full SEO-optimized YouTube description with hook, affiliate CTA placeholders, chapters, and hashtags",
+    "description": "Clean SEO-optimized YouTube description with hook, 3 bullet key takeaways, educational disclaimer, and 4 hashtags. DO NOT include [Insert Link] placeholders and DO NOT include Timestamps (chapters are added automatically).",
     "tags": ["tag1", "tag2", "tag3", "tag4", "tag5", "tag6", "tag7", "tag8"],
     "hashtags": ["#Tag1", "#Tag2", "#Tag3", "#Tag4"],
     "pinnedComment": "Engaging question to boost comment velocity",
@@ -349,7 +371,7 @@ Return strictly valid JSON with this exact shape:
       });
 
       return {
-        source: `${settings.aiProvider.toUpperCase()} AI (${settings.aiModel || 'default'})`,
+        source: `${settings.aiProvider.toUpperCase()} AI (${aiResult.__usedModel || settings.aiModel || 'gemini-3.5-flash-lite'})`,
         strategy: aiResult.strategy || {},
         scenes: normalizedScenes,
         seo: aiResult.seo || {},
@@ -371,38 +393,44 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9') {
   const isVertical = aspectRatio === '9:16';
   const width = isVertical ? 768 : 1280;
   const height = isVertical ? 1344 : 720;
-  const q = encodeURIComponent(scene.stockKeyword || scene.headline || 'cinematic');
+  const HUMAN_FALLBACKS = ['entrepreneur working laptop', 'people walking city street', 'business team meeting', 'person talking studio', 'person thinking window', 'creator editing computer'];
+  const fallbackKw = scene.fallbackKeyword || HUMAN_FALLBACKS[Math.floor(Math.random() * HUMAN_FALLBACKS.length)];
+  const searchTerms = [scene.stockKeyword || scene.headline || 'people working', fallbackKw];
 
-  // 1. Pexels Real HD Stock VIDEO (.mp4) for ultra-natural live motion B-Roll!
+  // 1. Pexels Real HD Stock VIDEO (.mp4) with Human-Action Smart Retry!
   if (settings.pexelsApiKey?.trim() && settings.visualProvider !== 'procedural') {
     const orientation = isVertical ? 'portrait' : 'landscape';
-    try {
-      const vidSearchUrl = `https://api.pexels.com/videos/search?query=${q}&orientation=${orientation}&per_page=4`;
-      const vRes = await proxyFetch(vidSearchUrl, {
-        headers: { Authorization: settings.pexelsApiKey.trim() },
-      });
-      if (vRes.ok) {
-        const vData = await vRes.json();
-        const item = vData.videos?.[Math.floor(Math.random() * Math.min(3, vData.videos.length))];
-        const mp4File = item?.video_files?.find(f => f.file_type === 'video/mp4' && f.width >= 720 && f.width <= 1920)
-          || item?.video_files?.[0];
-        if (mp4File?.link) {
-          const binRes = await proxyFetch(mp4File.link);
-          if (binRes.ok) {
-            const blob = await binRes.blob();
-            if (blob.size > 15000) {
-              return { url: URL.createObjectURL(blob), type: 'video', source: 'Pexels HD B-Roll Video' };
+    for (const term of searchTerms) {
+      try {
+        const vidSearchUrl = `https://api.pexels.com/videos/search?query=${encodeURIComponent(term)}&orientation=${orientation}&per_page=5`;
+        const vRes = await proxyFetch(vidSearchUrl, {
+          headers: { Authorization: settings.pexelsApiKey.trim() },
+        });
+        if (vRes.ok) {
+          const vData = await vRes.json();
+          if (vData.videos && vData.videos.length > 0) {
+            const item = vData.videos[Math.floor(Math.random() * Math.min(4, vData.videos.length))];
+            const mp4File = item?.video_files?.find(f => f.file_type === 'video/mp4' && f.width >= 720 && f.width <= 1920)
+              || item?.video_files?.[0];
+            if (mp4File?.link) {
+              const binRes = await proxyFetch(mp4File.link);
+              if (binRes.ok) {
+                const blob = await binRes.blob();
+                if (blob.size > 15000) {
+                  return { url: URL.createObjectURL(blob), type: 'video', source: 'Pexels HD B-Roll Video' };
+                }
+              }
             }
           }
         }
+      } catch (e) {
+        console.warn('Pexels video B-roll retry:', e);
       }
-    } catch (e) {
-      console.warn('Pexels video B-roll fallback:', e);
     }
 
-    // Fallback to Pexels High-Res Photo
+    // Fallback to Pexels High-Res Photo of real people/scenes
     try {
-      const photoUrl = `https://api.pexels.com/v1/search?query=${q}&orientation=${orientation}&per_page=5`;
+      const photoUrl = `https://api.pexels.com/v1/search?query=${encodeURIComponent(searchTerms[0])}&orientation=${orientation}&per_page=5`;
       const pRes = await proxyFetch(photoUrl, {
         headers: { Authorization: settings.pexelsApiKey.trim() },
       });
@@ -421,31 +449,86 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9') {
     } catch {}
   }
 
-  // 2. Pixabay Real HD Stock VIDEO (.mp4) if Pixabay key provided
+  // 2. Pixabay Real HD Stock VIDEO (.mp4) with Human-Action Smart Retry!
   if (settings.pixabayApiKey?.trim() && settings.visualProvider !== 'procedural') {
-    try {
-      const pixUrl = `https://pixabay.com/api/videos/?key=${encodeURIComponent(settings.pixabayApiKey.trim())}&q=${q}&per_page=4`;
-      const pxRes = await proxyFetch(pixUrl);
-      if (pxRes.ok) {
-        const pxData = await pxRes.json();
-        const hit = pxData.hits?.[Math.floor(Math.random() * Math.min(3, pxData.hits.length))];
-        const vidLink = hit?.videos?.medium?.url || hit?.videos?.small?.url;
-        if (vidLink) {
-          const binRes = await proxyFetch(vidLink);
-          if (binRes.ok) {
-            const blob = await binRes.blob();
-            if (blob.size > 15000) {
-              return { url: URL.createObjectURL(blob), type: 'video', source: 'Pixabay HD B-Roll Video' };
+    for (const term of searchTerms) {
+      try {
+        const pixUrl = `https://pixabay.com/api/videos/?key=${encodeURIComponent(settings.pixabayApiKey.trim())}&q=${encodeURIComponent(term)}&per_page=5`;
+        const pxRes = await proxyFetch(pixUrl);
+        if (pxRes.ok) {
+          const pxData = await pxRes.json();
+          if (pxData.hits && pxData.hits.length > 0) {
+            const hit = pxData.hits[Math.floor(Math.random() * Math.min(4, pxData.hits.length))];
+            const vidLink = hit?.videos?.medium?.url || hit?.videos?.small?.url;
+            if (vidLink) {
+              const binRes = await proxyFetch(vidLink);
+              if (binRes.ok) {
+                const blob = await binRes.blob();
+                if (blob.size > 15000) {
+                  return { url: URL.createObjectURL(blob), type: 'video', source: 'Pixabay HD B-Roll Video' };
+                }
+              }
             }
           }
         }
+      } catch (e) {
+        console.warn('Pixabay video retry:', e);
       }
-    } catch (e) {
-      console.warn('Pixabay video fallback:', e);
     }
   }
 
-  // 3. Photorealistic AI Cinema Still (Free, No API Key, CORS-safe via proxy!)
+  // 3. ZERO-API-KEY Free Stock VIDEO B-Roll via Wikimedia Commons (480p/720p .webm, safe filtered!)
+  if (settings.visualProvider !== 'procedural') {
+    const WIKI_UNSAFE = /(police|shooting|kill|murder|victim|memorial|war|crash|accident|funeral|protest|riot|arrest|blood)/i;
+    const WIKI_VIDEO_QUERIES = [
+      scene.stockKeyword || 'city people',
+      'timelapse city street',
+      'people walking city',
+      'technology computer working',
+      'ocean sunset nature drone',
+    ];
+    for (const qTerm of WIKI_VIDEO_QUERIES.slice(0, 2)) {
+      try {
+        const cleanQ = qTerm.replace(/[^a-zA-Z0-9\s]/g, ' ').trim().split(/\s+/).slice(0, 3).join(' ');
+        const wikiApi = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:video ' + cleanQ)}&gsrnamespace=6&gsrlimit=8&prop=videoinfo&viprop=url|size|mime|derivatives&format=json`;
+        const wRes = await proxyFetch(wikiApi, { timeoutMs: 10000 });
+        if (wRes.ok) {
+          const wData = await wRes.json();
+          const pages = Object.values(wData?.query?.pages || {});
+          const safeCandidates = [];
+          for (const page of pages) {
+            const title = String(page?.title || '');
+            if (WIKI_UNSAFE.test(title)) continue;
+            const vi = page?.videoinfo?.[0];
+            if (!vi) continue;
+            const derivs = Array.isArray(vi.derivatives) ? vi.derivatives : [];
+            const goodDeriv = derivs.find(d => /720p.*webm/i.test(d.src))
+              || derivs.find(d => /480p.*webm/i.test(d.src))
+              || derivs.find(d => /360p.*webm/i.test(d.src));
+            if (goodDeriv?.src && goodDeriv.src.startsWith('https://upload.wikimedia.org/')) {
+              safeCandidates.push(goodDeriv.src);
+            } else if (vi.url && vi.size > 200000 && vi.size < 10000000 && /webm|mp4/i.test(vi.mime || '')) {
+              safeCandidates.push(vi.url);
+            }
+          }
+          if (safeCandidates.length > 0) {
+            const pickUrl = safeCandidates[Math.floor(Math.random() * Math.min(3, safeCandidates.length))];
+            const binRes = await proxyFetch(pickUrl, { timeoutMs: 18000 });
+            if (binRes.ok) {
+              const blob = await binRes.blob();
+              if (blob.size > 30000 && blob.size < 25000000) {
+                return { url: URL.createObjectURL(blob), type: 'video', source: 'Free Zero-Key HD B-Roll Video' };
+              }
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Wikimedia zero-key video fallback:', e);
+      }
+    }
+  }
+
+  // 4. Photorealistic AI Cinema Still (Free, No API Key, CORS-safe via proxy!)
   if (settings.visualProvider !== 'procedural') {
     const prompt = encodeURIComponent(
       `${scene.visualPrompt || scene.stockKeyword}, photorealistic 35mm cinema still, natural realistic lighting, documentary film shot, ultra sharp, no text, no watermark`
@@ -453,7 +536,7 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9') {
     const seed = Math.floor(Math.random() * 99999);
     const url = `https://image.pollinations.ai/prompt/${prompt}?width=${width}&height=${height}&seed=${seed}&nologo=true&model=flux`;
     try {
-      const imgRes = await proxyFetch(url);
+      const imgRes = await proxyFetch(url, { timeoutMs: 16000 });
       if (imgRes.ok) {
         const ct = imgRes.headers.get('content-type') || '';
         if (ct.includes('image')) {
@@ -464,11 +547,44 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9') {
         }
       }
     } catch (e) {
-      console.warn('AI image generation fallback to procedural:', e);
+      console.warn('AI image generation fallback to Wikimedia photo:', e);
+    }
+
+  // 5. Guaranteed Real-World Photo Fallback (Wikimedia Commons 1280px — NEVER falls back to blank blue slide!)
+    const GUARANTEED_REAL_QUERIES = [
+      scene.fallbackKeyword || 'business office laptop',
+      'people working office',
+      'city street skyline',
+      'person computer desk',
+    ];
+    for (const qPhoto of GUARANTEED_REAL_QUERIES) {
+      try {
+        const cleanQ = qPhoto.split(/\s+/).slice(0, 3).join(' ');
+        const photoApi = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:bitmap ' + cleanQ)}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=1280&format=json`;
+        const pRes = await proxyFetch(photoApi, { timeoutMs: 10000 });
+        if (pRes.ok) {
+          const pData = await pRes.json();
+          const pages = Object.values(pData?.query?.pages || {});
+          const urls = pages
+            .filter(p => !/(logo|icon|svg|map|diagram|chart|flag)/i.test(p?.title || ''))
+            .map(p => p?.imageinfo?.[0]?.thumburl)
+            .filter(Boolean);
+          if (urls.length > 0) {
+            const pick = urls[Math.floor(Math.random() * Math.min(3, urls.length))];
+            const imgRes = await proxyFetch(pick, { timeoutMs: 12000 });
+            if (imgRes.ok) {
+              const blob = await imgRes.blob();
+              if (blob.size > 4000) {
+                return { url: URL.createObjectURL(blob), type: 'image', source: 'Real Documentary Photo' };
+              }
+            }
+          }
+        }
+      } catch {}
     }
   }
 
-  return { url: '', type: 'procedural', source: 'APEX Procedural Cinema' };
+  return { url: '', type: 'procedural', source: 'Fallback' };
 }
 
 // --- COMPETITOR VIRAL ANALYZER & BLUEPRINT CLONER ---

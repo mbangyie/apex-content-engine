@@ -83,7 +83,9 @@ export class VideoStudioEngine {
     this.activeSources = [];
     this.imageCache = new Map();
     this.videoCache = new Map();
+    this.audioArrayBufCache = new Map();
     this.grainPattern = this.createFilmGrainPattern();
+    this.cachedGrainCanvasPattern = this.ctx.createPattern(this.grainPattern, 'repeat');
     this.project = null;
     this.activeScenes = [];
     this.timelineSlots = [];
@@ -336,15 +338,12 @@ export class VideoStudioEngine {
       this.drawSceneLayer(ctx, scene, index, w, h, t, progress, 1);
     }
 
-    // 2. Subtle Organic Film Grain
-    if (this.project?.filmGrain !== false) {
+    // 2. Subtle Organic Film Grain (uses pre-cached CanvasPattern for high 1080p FPS!)
+    if (this.project?.filmGrain !== false && this.cachedGrainCanvasPattern) {
       ctx.save();
-      const pat = ctx.createPattern(this.grainPattern, 'repeat');
-      if (pat) {
-        ctx.translate((t * 90) % 160, (t * 65) % 160);
-        ctx.fillStyle = pat;
-        ctx.fillRect(-160, -160, w + 320, h + 320);
-      }
+      ctx.translate((t * 90) % 160, (t * 65) % 160);
+      ctx.fillStyle = this.cachedGrainCanvasPattern;
+      ctx.fillRect(-160, -160, w + 320, h + 320);
       ctx.restore();
     }
 
@@ -370,8 +369,8 @@ export class VideoStudioEngine {
       ctx.fillRect(0, h - barH, w, barH);
     }
 
-    // 4. Clean Editorial Headline Overlay
-    if (this.project?.showHeadlines !== false && scene.headline) {
+    // 4. Clean Subtle Lower-Third / Editorial Accent (Only if user explicitly enables Headlines — OFF by default for ultra-clean realism!)
+    if (this.project?.showHeadlines === true && scene.headline) {
       const enterAnim = Math.min(1, localTime / 0.45);
       const easeOut = 1 - Math.pow(1 - enterAnim, 3);
       const slideY = (1 - easeOut) * -22;
@@ -408,8 +407,8 @@ export class VideoStudioEngine {
       ctx.restore();
     }
 
-    // 5. Subtle Animated Audio Visualizer Bar
-    if (this.project?.showWaveform !== false) {
+    // 5. Optional Audio Visualizer Bar (OFF by default for clean realistic documentary look!)
+    if (this.project?.showWaveform === true) {
       const bars = 26;
       const barAreaW = isVert ? w * 0.52 : w * 0.30;
       const barW = (barAreaW / bars) * 0.54;
@@ -550,15 +549,20 @@ export class VideoStudioEngine {
     });
   }
 
-  // STEP 1 (CRITICAL FIX): Pre-decode ALL audio buffers FIRST BEFORE setting baseTime!
+  // STEP 1 (OPTIMIZED): Pre-decode ALL audio buffers in parallel with ArrayBuffer caching!
   async preDecodeAllAudio(audioCtx) {
     const voiceBuffers = await Promise.all(
       this.activeScenes.map(async scene => {
         if (!scene.audioUrl) return null;
         try {
-          const buf = await decodeAudioUrl(audioCtx, scene.audioUrl);
+          let rawBuf = this.audioArrayBufCache.get(scene.audioUrl);
+          if (!rawBuf) {
+            const res = await fetch(scene.audioUrl);
+            rawBuf = await res.arrayBuffer();
+            this.audioArrayBufCache.set(scene.audioUrl, rawBuf);
+          }
+          const buf = await audioCtx.decodeAudioData(rawBuf.slice(0));
           if (buf && buf.duration > 0.1) {
-            // Sync scene's exact decoded duration so voiceovers NEVER overlap!
             scene.audioDuration = Number(buf.duration.toFixed(3));
             scene.duration = scene.audioDuration;
           }
@@ -852,7 +856,7 @@ export class VideoStudioEngine {
     const mimeType = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
     const recorder = new MediaRecorder(combinedStream, {
       ...(mimeType ? { mimeType } : {}),
-      videoBitsPerSecond: 8000000,
+      videoBitsPerSecond: this.project?.renderQuality === 'fhd' ? 10500000 : 7500000,
       audioBitsPerSecond: 192000,
     });
 

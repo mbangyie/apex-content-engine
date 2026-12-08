@@ -355,11 +355,7 @@ export function sanitizeProjectForMonetization(project) {
     fixesCount++;
   }
   if (!project.channelHandle || !project.channelHandle.trim()) {
-    project.channelHandle = '@ApexGlobalStudio';
-    fixesCount++;
-  }
-  if (project.showHeadlines === false) {
-    project.showHeadlines = true;
+    project.channelHandle = '@ApexAIWealth';
     fixesCount++;
   }
 
