@@ -16,6 +16,8 @@ const ALLOWED_HOSTS = new Set([
   "thumb.wikimedia.org",
   "en.wikipedia.org",
   "images.unsplash.com",
+  "images-api.nasa.gov",
+  "images-assets.nasa.gov",
   "picsum.photos",
   "fastly.picsum.photos",
   "image.pollinations.ai",
