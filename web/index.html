@@ -24,7 +24,7 @@
         <div class="brand-logo">🤖</div>
         <div>
           <h1>APEX ROBOT</h1>
-          <span class="brand-sub">Auto Content Factory v4.0</span>
+          <span class="brand-sub">Auto Content Factory v5.2</span>
         </div>
       </div>
 
@@ -157,8 +157,9 @@
             <div class="field">
               <label>Resolusi Render</label>
               <select id="renderQualitySelect">
-                <option value="fhd" selected>Full HD 1080p (Tajam & Realistis)</option>
-                <option value="hd">HD 720p (Lebih Cepat)</option>
+                <option value="eco">⚡ Smooth Ringan (960×540 • Anti-Patah PC Hemat)</option>
+                <option value="hd">HD 720p (Standar Cepat)</option>
+                <option value="fhd">Full HD 1080p (Khusus PC 6+ Core / HP Baru)</option>
               </select>
             </div>
           </div>
@@ -292,6 +293,7 @@
                 <input type="file" id="inputBulkBrollUpload" accept="video/mp4,video/webm,image/*" multiple class="hidden" />
               </label>
               <button class="btn btn-secondary btn-sm" id="btnApplyLocalBrollPool">🎞️ Pakai Folder broll/</button>
+              <button class="btn btn-gold btn-sm" id="btnAnalyzeBrollVision">🧠 Analisa Isi Video (AI Vision)</button>
               <button class="btn btn-ghost btn-sm" id="btnOpenBrollFolder">📁 Buka broll/</button>
               <button class="btn btn-secondary btn-sm" id="btnFetchAllVisuals">🔄 Ganti Semua Visual</button>
             </div>
@@ -491,9 +493,11 @@
             </div>
             <div class="cloud-status-box">
               <div class="check-item">🟢 <strong>Mode Saat Ini:</strong> <span id="runtimeModeText">Mendeteksi...</span></div>
+              <div class="check-item">🧠 <strong>AI Vision B-Roll Index:</strong> <span id="brollVisionStatusText">Belum dipindai (klik Analisa di bawah)</span></div>
               <div class="check-item">📱 <strong>Akses Online 24 Jam (HP/PC):</strong> <a href="https://apex-studio-mbang.netlify.app" target="_blank" style="color:#67e8f9;">https://apex-studio-mbang.netlify.app</a></div>
             </div>
             <div class="btn-row" style="margin-top:14px;">
+              <button class="btn btn-primary" id="btnAnalyzeBrollVisionSettings">🧠 Analisa Isi Video broll/ (AI Vision)</button>
               <button class="btn btn-gold" id="btnOpenBrollFolderSettings">📁 Buka Folder broll/</button>
               <button class="btn btn-secondary" id="btnExportProjectJson">⬇️ Backup Proyek</button>
               <label class="btn btn-ghost" style="cursor:pointer;">
