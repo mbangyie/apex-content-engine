@@ -31,65 +31,152 @@ const ALLOWED_PROXY_HOSTS = new Set([
   "i.ytimg.com",
 ]);
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchSuggestions(query, gl = "US", hl = "en", source = "yt") {
   const ds = source === "yt" ? "&ds=yt" : "";
-  const url = `https://suggestqueries.google.com/complete/search?client=firefox${ds}&hl=${encodeURIComponent(hl)}&gl=${encodeURIComponent(gl)}&q=${encodeURIComponent(query)}`;
-  try {
-    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.[1]) ? data[1] : [];
-  } catch {
-    return [];
+  const tries = [query];
+  const shortQ = String(query || "").trim().split(/\s+/).slice(0, 2).join(" ");
+  if (shortQ && shortQ.toLowerCase() !== String(query || "").trim().toLowerCase()) tries.push(shortQ);
+  for (const qTry of tries) {
+    const url = `https://suggestqueries.google.com/complete/search?client=firefox${ds}&hl=${encodeURIComponent(hl)}&gl=${encodeURIComponent(gl)}&q=${encodeURIComponent(qTry)}`;
+    try {
+      const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } }, 3500);
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data?.[1]) && data[1].length > 0) return data[1];
+    } catch {}
   }
+  return [];
 }
 
 function decodeXml(str = "") {
   return str
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<[^>]+>/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
+    .replace(/\s+/g, " ")
     .trim();
 }
 
-async function fetchBreakingNewsRss(query, gl = "US", hl = "en") {
+async function fetchBingNewsRss(query, gl = "US", hl = "en") {
   const region = gl && gl.length === 2 ? gl.toUpperCase() : "US";
   const lang = hl && hl.length >= 2 ? hl.slice(0, 2).toLowerCase() : "en";
-  const urls = [
-    `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:14d`)}&hl=${lang}-${region}&gl=${region}&ceid=${region}:${lang}`,
-    `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=${lang}-${region}&gl=${region}&ceid=${region}:${lang}`,
-  ];
-  for (const url of urls) {
-    try {
-      const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } });
-      if (!res.ok) continue;
-      const xml = await res.text();
-      const items = [];
-      const rx = /<item>([\s\S]*?)<\/item>/gi;
-      let m;
-      while ((m = rx.exec(xml)) !== null && items.length < 12) {
-        const block = m[1];
-        const titleM = block.match(/<title>([\s\S]*?)<\/title>/i);
-        const pubM = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
-        const srcM = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
-        const source = srcM ? decodeXml(srcM[1]) : "";
-        let title = titleM ? decodeXml(titleM[1]) : "";
-        if (source && title.endsWith(` - ${source}`)) {
-          title = title.slice(0, -(source.length + 3)).trim();
-        } else {
-          title = title.replace(/\s+-\s+[^-]+$/, "").trim();
-        }
-        if (title.length >= 14) {
-          items.push({ title, source, pubDate: pubM ? decodeXml(pubM[1]) : "" });
-        }
+  const mkt = `${lang}-${region}`;
+  const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&mkt=${encodeURIComponent(mkt)}`;
+  try {
+    const res = await fetchWithTimeout(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+    }, 4500);
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const items = [];
+    const rx = /<item>([\s\S]*?)<\/item>/gi;
+    let m;
+    while ((m = rx.exec(xml)) !== null && items.length < 12) {
+      const block = m[1];
+      const titleM = block.match(/<title>([\s\S]*?)<\/title>/i);
+      const descM = block.match(/<description>([\s\S]*?)<\/description>/i);
+      const pubM = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+      const srcM = block.match(/<(?:News:Source|source)[^>]*>([\s\S]*?)<\/(?:News:Source|source)>/i);
+      let title = titleM ? decodeXml(titleM[1]) : "";
+      title = title.replace(/Published on:.*$/i, "").trim();
+      const summary = descM ? decodeXml(descM[1]).slice(0, 220) : "";
+      const source = srcM ? decodeXml(srcM[1]) : "US News";
+      if (title.length >= 16) {
+        items.push({ title, summary, source, pubDate: pubM ? decodeXml(pubM[1]) : "" });
       }
-      if (items.length > 0) return items;
-    } catch {}
+    }
+    return items;
+  } catch {
+    return [];
   }
-  return [];
+}
+
+async function fetchGoogleNewsRss(query, gl = "US", hl = "en") {
+  const region = gl && gl.length === 2 ? gl.toUpperCase() : "US";
+  const lang = hl && hl.length >= 2 ? hl.slice(0, 2).toLowerCase() : "en";
+  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:7d`)}&hl=${lang}-${region}&gl=${region}&ceid=${region}:${lang}`;
+  try {
+    const res = await fetchWithTimeout(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
+    }, 3500);
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const items = [];
+    const rx = /<item>([\s\S]*?)<\/item>/gi;
+    let m;
+    while ((m = rx.exec(xml)) !== null && items.length < 10) {
+      const block = m[1];
+      const titleM = block.match(/<title>([\s\S]*?)<\/title>/i);
+      const pubM = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+      const srcM = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+      const source = srcM ? decodeXml(srcM[1]) : "";
+      let title = titleM ? decodeXml(titleM[1]) : "";
+      if (source && title.endsWith(` - ${source}`)) {
+        title = title.slice(0, -(source.length + 3)).trim();
+      } else {
+        title = title.replace(/\s+-\s+[^-]+$/, "").trim();
+      }
+      if (title.length >= 16) {
+        items.push({ title, summary: "", source, pubDate: pubM ? decodeXml(pubM[1]) : "" });
+      }
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchGoogleDailyTrends(gl = "US") {
+  const geo = gl && gl.length === 2 ? gl.toUpperCase() : "US";
+  try {
+    const res = await fetchWithTimeout(`https://trends.google.com/trending/rss?geo=${encodeURIComponent(geo)}`, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
+    }, 3500);
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const out = [];
+    const rx = /<item>([\s\S]*?)<\/item>/gi;
+    let m;
+    while ((m = rx.exec(xml)) !== null && out.length < 12) {
+      const t = m[1].match(/<title>([\s\S]*?)<\/title>/i);
+      const clean = t ? decodeXml(t[1]) : "";
+      if (clean.length >= 3) out.push(clean);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchBreakingNewsRss(query, gl = "US", hl = "en") {
+  const [bing, gnews] = await Promise.all([
+    fetchBingNewsRss(query, gl, hl),
+    fetchGoogleNewsRss(query, gl, hl),
+  ]);
+  const seen = new Set();
+  const merged = [];
+  for (const item of [...bing, ...gnews]) {
+    const k = item.title.toLowerCase().slice(0, 48);
+    if (!seen.has(k)) {
+      seen.add(k);
+      merged.push(item);
+    }
+  }
+  return merged.slice(0, 14);
 }
 
 function splitTtsChunks(text, maxLen = 175) {
@@ -168,12 +255,13 @@ export async function onRequest(context) {
     const hl = url.searchParams.get("hl") || "en";
     if (!q) return Response.json({ error: "Missing query 'q'" }, { status: 400 });
 
-    const [ytBase, ytHow, ytWhy, webSug, breakingNews] = await Promise.all([
+    const [ytBase, ytHow, ytWhy, webSug, breakingNews, dailyTrends] = await Promise.all([
       fetchSuggestions(q, gl, hl, "yt"),
       fetchSuggestions(`how to ${q}`, gl, hl, "yt"),
       fetchSuggestions(`why ${q}`, gl, hl, "yt"),
       fetchSuggestions(q, gl, hl, "web"),
       fetchBreakingNewsRss(q, gl, hl),
+      fetchGoogleDailyTrends(gl),
     ]);
     const seen = new Set();
     const all = [];
@@ -185,7 +273,7 @@ export async function onRequest(context) {
         all.push(s);
       }
     }
-    return Response.json({ query: q, market: gl, language: hl, youtube: ytBase, howTo: ytHow, curiosity: ytWhy, web: webSug, breakingNews, all });
+    return Response.json({ query: q, market: gl, language: hl, youtube: ytBase, howTo: ytHow, curiosity: ytWhy, web: webSug, breakingNews, dailyTrends, all });
   }
 
   // 3. POST /api/tts/multilang
