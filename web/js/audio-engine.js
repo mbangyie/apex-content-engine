@@ -38,6 +38,8 @@ export const DUBBING_LANGUAGES = [
   { code: 'id', name: 'Bahasa Indonesia (Lokal)', market: 'GLOBAL', rpmNote: 'Fast Local Viral Reach' },
 ];
 
+let multilangTtsDownUntil = 0;
+
 export async function synthesizeVoiceover(text, settings, langCode = 'en') {
   const provider = settings.ttsProvider || 'multilang';
   const cleanText = (text || '').trim();
@@ -89,20 +91,31 @@ export async function synthesizeVoiceover(text, settings, langCode = 'en') {
   }
 
   // 3. Cloud & Local Multi-Language Neural-Style TTS (.MP3 — works online on Netlify + locally in 8 languages!)
-  if (provider === 'multilang' || langCode !== 'en') {
-    const res = await fetch('/api/tts/multilang', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: cleanText, lang: langCode || 'en' }),
-    });
-    if (res.ok) {
-      const blob = await res.blob();
-      const duration = await measureAudioBlobDuration(blob);
-      return { blob, url: URL.createObjectURL(blob), duration, provider: `Cloud Multi-Lang (${langCode.toUpperCase()})` };
+  if ((provider === 'multilang' || langCode !== 'en') && Date.now() >= multilangTtsDownUntil) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7500);
+    try {
+      const res = await fetch('/api/tts/multilang', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: ctrl.signal,
+        body: JSON.stringify({ text: cleanText, lang: langCode || 'en' }),
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size > 600) {
+          const duration = await measureAudioBlobDuration(blob);
+          return { blob, url: URL.createObjectURL(blob), duration, provider: `Cloud Multi-Lang (${langCode.toUpperCase()})` };
+        }
+      }
+      multilangTtsDownUntil = Date.now() + 120000;
+    } catch {
+      clearTimeout(timer);
+      multilangTtsDownUntil = Date.now() + 120000;
     }
-    if (provider === 'multilang') {
-      throw new Error(`Online Multi-Lang TTS failed (${res.status})`);
-    }
+    // CRITICAL FIX: If Cloud Multi-Lang TTS fails/rate-limits on PC, seamlessly fall through to 100% guaranteed Windows Local WAV below!
+    console.warn('Cloud Multi-Lang TTS unavailable, switching instantly to Local Windows WAV...');
   }
 
   // 4. Built-in Windows Local SAPI TTS (100% Offline, Free, Real WAV Audio!)

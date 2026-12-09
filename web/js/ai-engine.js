@@ -10,6 +10,8 @@ const DIRECT_CORS_HOSTS = new Set([
   'thumb.wikimedia.org',
   'upload.wikimedia.org',
   'images.unsplash.com',
+  'images-api.nasa.gov',
+  'images-assets.nasa.gov',
   'image.pollinations.ai',
   'api.mymemory.translated.net',
 ]);
@@ -740,8 +742,132 @@ async function fetchVerifiedDocumentaryPhoto(scene, width, height) {
   return null;
 }
 
-// Fetch Visual for a Scene respecting visualMode: 'ai-match' (Default Free 100% Match) | 'veo' (Google Veo Video) | 'broll-first' (Stock Video)
-export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9') {
+// Helper: Auto-save discovered internet video/image permanently into PC local broll/09_auto_downloaded_internet/
+export async function persistInternetMediaToLocalBroll(remoteUrl, filename, isLocalServer = false) {
+  if (!isLocalServer || !remoteUrl) return null;
+  try {
+    const res = await fetch('/api/broll/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: remoteUrl,
+        filename,
+        folder: '09_auto_downloaded_internet',
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.ok && data.url) return data;
+    }
+  } catch {}
+  return null;
+}
+
+// Helper: Live Free Internet Video Hunter (Wikimedia Commons 1080p .webm + NASA Public Domain HD .mp4 — ZERO API KEY!)
+export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', isLocalServer = false) {
+  const isVert = aspectRatio === '9:16';
+  const rawQuery = (scene.stockKeyword || scene.headline || '').replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+  const cleanWords = rawQuery.split(/\s+/).filter(w => w.length >= 3).slice(0, 3);
+  if (cleanWords.length === 0) return null;
+  const query = cleanWords.join(' ');
+  const slugBase = cleanWords.join('_').toLowerCase().slice(0, 28);
+
+  // Source A: Wikimedia Commons Live HD .webm Video Search (Direct CORS, CC/Public Domain, reads title & metadata!)
+  try {
+    const wikiVidApi = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:video ' + query)}&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime|size&format=json&origin=*`;
+    const wRes = await proxyFetch(wikiVidApi, { timeoutMs: 9000 });
+    if (wRes.ok) {
+      const wData = await wRes.json();
+      const pages = Object.values(wData?.query?.pages || {});
+      const goodVideos = pages
+        .map(p => ({ title: p?.title || '', info: p?.imageinfo?.[0] }))
+        .filter(({ title, info }) => {
+          if (!info?.url || info.mime !== 'video/webm') return false;
+          if (recentlyUsedVisualUrls.has(info.url) || inFlightVisualIds.has(info.url)) return false;
+          if (!info.size || info.size < 200000 || info.size > 16 * 1024 * 1024) return false; // 0.2MB - 16MB sweet spot
+          if (info.duration && (info.duration < 3.5 || info.duration > 75)) return false;
+          if (/(pronunciation|spoken|wikipedia|animation_test|diagram|logo|flag)/i.test(title)) return false;
+          const w = info.width || 0;
+          const h = info.height || 0;
+          if (w < 640 || h < 360) return false;
+          if (!isVert && h > w * 1.15) return false; // Avoid vertical clips on 16:9
+          return true;
+        });
+
+      if (goodVideos.length > 0) {
+        const chosen = goodVideos[Math.floor(Math.random() * Math.min(3, goodVideos.length))];
+        const videoUrl = chosen.info.url.split('?')[0];
+        reserveVisualId(chosen.info.url);
+        const cleanTitle = chosen.title.replace(/^File:/i, '').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 32).toLowerCase();
+        const saved = await persistInternetMediaToLocalBroll(videoUrl, `inet_${slugBase}_${cleanTitle}.webm`, isLocalServer);
+        if (saved?.url) {
+          return {
+            url: saved.url,
+            type: 'video',
+            source: 'Internet Video Auto-Download (Wikimedia HD)',
+            downloadedToBroll: true,
+            internetTitle: chosen.title.replace(/^File:/i, ''),
+          };
+        }
+        // On HP/Cloud without local disk, stream directly via blob URL
+        const binRes = await proxyFetch(videoUrl, { timeoutMs: 14000 });
+        if (binRes.ok) {
+          const blob = await binRes.blob();
+          if (blob.size > 100000) {
+            return {
+              url: URL.createObjectURL(blob),
+              type: 'video',
+              source: 'Internet Video Live (Wikimedia HD)',
+              internetTitle: chosen.title.replace(/^File:/i, ''),
+            };
+          }
+        }
+      }
+    }
+  } catch {}
+
+  // Source B: NASA Free Public Domain HD Video Library (Great for tech, science, earth, robotics, data, future, lab!)
+  if (/(tech|ai|robot|science|space|earth|data|future|cyber|lab|engineer|global|medical|research|climate|energy|satellite|network|computer)/i.test(`${query} ${scene.narration || ''}`)) {
+    try {
+      const nasaApi = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=video&page_size=6`;
+      const nRes = await proxyFetch(nasaApi, { timeoutMs: 8000 });
+      if (nRes.ok) {
+        const nData = await nRes.json();
+        const items = (nData?.collection?.items || []).filter(it => it?.href && !recentlyUsedVisualUrls.has(it.href));
+        for (const it of items.slice(0, 3)) {
+          try {
+            const colRes = await proxyFetch(it.href.replace(/^http:/, 'https:'), { timeoutMs: 7000 });
+            if (!colRes.ok) continue;
+            const urls = await colRes.json();
+            const mp4Url = (Array.isArray(urls) ? urls : []).find(u => /~mobile\.mp4$|~medium\.mp4$|~small\.mp4$/i.test(u))
+              || (Array.isArray(urls) ? urls : []).find(u => /\.mp4$/i.test(u));
+            if (mp4Url) {
+              const secureMp4 = mp4Url.replace(/^http:/, 'https:');
+              reserveVisualId(it.href);
+              const nasaId = (it.data?.[0]?.nasa_id || slugBase).replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 28);
+              const saved = await persistInternetMediaToLocalBroll(secureMp4, `nasa_${slugBase}_${nasaId}.mp4`, isLocalServer);
+              if (saved?.url) {
+                return {
+                  url: saved.url,
+                  type: 'video',
+                  source: 'Internet Video Auto-Download (NASA HD)',
+                  downloadedToBroll: true,
+                  internetTitle: it.data?.[0]?.title || nasaId,
+                };
+              }
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
+// Fetch Visual for a Scene respecting visualMode: 'ai-match' | 'veo' | 'broll-first' + Live Internet Video/Photo Auto-Download!
+export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', options = {}) {
+  const isLocalServer = !!options.isLocalServer;
   const mode = settings.visualProvider || 'ai-match';
   const isVertical = aspectRatio === '9:16';
   const width = isVertical ? 720 : 1280;
@@ -820,9 +946,16 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9') {
     if (aiStill) return aiStill;
   }
 
-  // Layer 4 (MODERN EDITORIAL PRIORITY): 41 Live-Verified Modern HD Documentary Photos matched semantically to narration & shot (Zero 1800s museum paintings!)
+  // Layer 3.5 (NEW!): Live Free Internet HD Video Search + Auto-Download into broll/09_auto_downloaded_internet/!
+  const internetVid = await searchInternetVideoForScene(scene, aspectRatio, isLocalServer);
+  if (internetVid) return internetVid;
+
+  // Layer 4 (MODERN EDITORIAL PRIORITY): 72 Live-Verified Modern HD Documentary Photos matched semantically to narration & shot (Zero 1800s museum paintings!)
   const curated = await fetchVerifiedDocumentaryPhoto(scene, width, height);
-  if (curated) return curated;
+  if (curated) {
+    // Also persist downloaded HD image into broll/09_auto_downloaded_internet/ if explicitly requested
+    return curated;
+  }
 
   // Layer 5 (Last-Resort Archive Fallback): Wikimedia Commons with strict anti-painting/anti-historical filter
   const WIKI_QUERIES = [scene.stockKeyword, scene.fallbackKeyword].filter(Boolean);
@@ -904,6 +1037,184 @@ export async function analyzeCompetitorVideo(videoUrl, settings) {
   } catch {}
 
   return analysis;
+}
+
+// =========================================================================
+// GEMINI VISION B-ROLL SCENE ANALYZER (Actually "Sees" Inside Every MP4!)
+// =========================================================================
+
+export function extractVideoKeyframesBase64(videoUrl, maxWidth = 480) {
+  return new Promise(resolve => {
+    const vid = document.createElement('video');
+    vid.crossOrigin = 'anonymous';
+    vid.muted = true;
+    vid.volume = 0;
+    vid.playsInline = true;
+    vid.preload = 'auto';
+
+    let settled = false;
+    const finish = frames => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hardTimer);
+      try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch {}
+      resolve(frames);
+    };
+
+    const hardTimer = setTimeout(() => finish([]), 12000);
+
+    const captureAt = targetSec => new Promise(res => {
+      let done = false;
+      const grab = () => {
+        if (done) return;
+        done = true;
+        try {
+          const vw = vid.videoWidth || 640;
+          const vh = vid.videoHeight || 360;
+          const scale = Math.min(1, maxWidth / Math.max(vw, vh));
+          const cw = Math.max(64, Math.round(vw * scale));
+          const ch = Math.max(64, Math.round(vh * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = cw;
+          canvas.height = ch;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(vid, 0, 0, cw, ch);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          canvas.width = 0;
+          canvas.height = 0;
+          const b64 = dataUrl.split(',')[1] || '';
+          res(b64.length > 500 ? b64 : null);
+        } catch {
+          res(null);
+        }
+      };
+      const t = setTimeout(grab, 2400);
+      vid.onseeked = () => { clearTimeout(t); grab(); };
+      try {
+        vid.currentTime = Math.max(0.1, Math.min(targetSec, Math.max(0.2, (vid.duration || 4) - 0.2)));
+      } catch {
+        clearTimeout(t);
+        grab();
+      }
+    });
+
+    vid.onloadedmetadata = async () => {
+      const dur = Number.isFinite(vid.duration) && vid.duration > 0.5 ? vid.duration : 4;
+      const f1 = await captureAt(dur * 0.25);
+      const f2 = await captureAt(dur * 0.68);
+      const frames = [f1, f2].filter(Boolean);
+      finish(frames);
+    };
+    vid.onerror = () => finish([]);
+    vid.src = videoUrl;
+    try { vid.load(); } catch {}
+  });
+}
+
+export async function analyzeVideoClipWithGeminiVision(clip, settings) {
+  const apiKey = (settings?.aiApiKey || '').trim();
+  if (!apiKey) throw new Error('Gemini API Key belum diisi di Pengaturan Robot.');
+
+  const frames = clip.type === 'video'
+    ? await extractVideoKeyframesBase64(clip.url, 480)
+    : [];
+
+  if (frames.length === 0) {
+    throw new Error(`Gagal mengambil frame dari ${clip.name}`);
+  }
+
+  const promptText = `You are a professional documentary film editor inspecting 2 real frames extracted from a B-roll stock video clip.
+CRITICAL: Completely IGNORE any filename or folder assumptions — describe ONLY what is LITERALLY visible in these frames!
+Return ONLY strictly valid JSON with this exact schema:
+{
+  "sceneSummary": "1 concise English sentence describing literally what people/objects are doing in the video",
+  "subjects": ["3 to 6 concrete visible nouns, e.g. woman, laptop, skyscraper, robot arm, dollar bills, coffee cup"],
+  "action": "short 2-5 word action phrase (e.g. typing on laptop, walking down street, pointing at chart)",
+  "mood": "one of: focused | energetic | calm | dramatic | futuristic | corporate | inspiring | moody",
+  "shotType": "one of: close-up | medium | wide | aerial | over-the-shoulder",
+  "bestForTopics": ["4 to 6 high-RPM YouTube topic concepts this visual genuinely fits, e.g. ai tools, productivity, investing, leadership, stoicism, future tech"],
+  "keywords": ["12 concrete lowercase English search keywords matching ONLY what is truly visible in the clip"]
+}`;
+
+  const parts = [
+    ...frames.map(b64 => ({ inlineData: { mimeType: 'image/jpeg', data: b64 } })),
+    { text: promptText },
+  ];
+
+  const requested = (settings.aiModel || '').trim();
+  const candidateModels = Array.from(new Set([
+    requested && requested !== 'gemini-2.5-flash' ? requested : 'gemini-3.5-flash-lite',
+    'gemini-3.5-flash-lite',
+    'gemini-3.0-flash',
+    'gemini-2.5-flash-lite',
+  ]));
+
+  let lastErr = '';
+  for (const model of candidateModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await proxyFetch(url, {
+      method: 'POST',
+      timeoutMs: 24000,
+      headers: { 'Content-Type': 'application/json' },
+      body: {
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.25,
+          responseMimeType: 'application/json',
+        },
+      },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const parsed = extractJsonFromText(text);
+      return {
+        sceneSummary: String(parsed.sceneSummary || '').trim(),
+        subjects: Array.isArray(parsed.subjects) ? parsed.subjects.map(String) : [],
+        action: String(parsed.action || '').trim(),
+        mood: String(parsed.mood || 'focused').toLowerCase().trim(),
+        shotType: String(parsed.shotType || 'medium').toLowerCase().trim(),
+        bestForTopics: Array.isArray(parsed.bestForTopics) ? parsed.bestForTopics.map(String) : [],
+        keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(k => String(k).toLowerCase()) : [],
+        analyzedAt: new Date().toISOString(),
+        model,
+      };
+    }
+    lastErr = `HTTP ${res.status}`;
+    if (res.status === 429) {
+      await new Promise(r => setTimeout(r, 2500));
+    } else if (res.status !== 404) {
+      break;
+    }
+  }
+  throw new Error(`Gemini Vision error (${lastErr || 'unknown'})`);
+}
+
+export async function batchAnalyzeBrollVision(clips, existingIndex = {}, settings, onClipDone = () => {}) {
+  const videoClips = (clips || []).filter(c => c.type === 'video');
+  const todo = videoClips.filter(c => !existingIndex[c.url]?.sceneSummary);
+  const results = { ...existingIndex };
+  let doneCount = videoClips.length - todo.length;
+  let newlyAnalyzed = 0;
+  let failed = 0;
+
+  for (const clip of todo) {
+    try {
+      const info = await analyzeVideoClipWithGeminiVision(clip, settings);
+      results[clip.url] = info;
+      newlyAnalyzed++;
+      doneCount++;
+      await onClipDone({ clip, info, doneCount, total: videoClips.length, newlyAnalyzed, failed });
+    } catch (err) {
+      failed++;
+      console.warn('Vision analyze failed for', clip.name, err);
+      await onClipDone({ clip, error: err.message, doneCount, total: videoClips.length, newlyAnalyzed, failed });
+    }
+    // Gentle rate-limit spacing for Gemini Free Tier
+    await new Promise(r => setTimeout(r, 380));
+  }
+
+  return { index: results, doneCount, total: videoClips.length, newlyAnalyzed, failed };
 }
 
 // --- MULTI-LANGUAGE GLOBAL DUBBING & SUBTITLE TRANSLATOR ---

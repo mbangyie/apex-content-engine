@@ -9,6 +9,7 @@ import {
   fetchOverseasTrends,
   generateFullContentBlueprint,
   fetchSceneVisual,
+  batchAnalyzeBrollVision,
 } from './ai-engine.js';
 import {
   BGM_STYLES,
@@ -67,6 +68,7 @@ const state = {
   serverOnline: false,
   runtimeMode: 'local',
   localVoices: [],
+  brollVisionIndex: {},
   videoMode: 'full',
   lastRenderedBundle: null,
   cloudBlobs: new Map(),
@@ -113,6 +115,42 @@ function loadSettings() {
 
 function saveSettingsToStorage() {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+  // Also persist to local PC disk (apex_settings.json) so moving via Flashdisk to a new PC auto-restores API Key & config!
+  if (state.serverOnline && state.runtimeMode === 'local') {
+    fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state.settings),
+    }).catch(() => {});
+  }
+}
+
+async function syncSettingsWithLocalDisk() {
+  if (!state.serverOnline || state.runtimeMode !== 'local') return;
+  try {
+    const res = await fetch('/api/settings');
+    if (!res.ok) return;
+    const diskSettings = await res.json();
+    const hasDiskKey = diskSettings && typeof diskSettings === 'object' && Object.keys(diskSettings).length > 0;
+    if (hasDiskKey) {
+      // On a new PC (empty browser localStorage), auto-restore Gemini API Key & settings from apex_settings.json!
+      if (!state.settings.aiApiKey && diskSettings.aiApiKey) {
+        state.settings = { ...state.settings, ...diskSettings };
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+        toast('⚙️ Pengaturan & API Key otomatis dipulihkan dari apex_settings.json!');
+      }
+    } else if (state.settings.aiApiKey) {
+      // First time on existing PC: auto-backup current browser settings to local disk for portable flashdisk!
+      saveSettingsToStorage();
+    }
+  } catch {}
+}
+
+function detectOptimalRenderQuality() {
+  const cores = navigator.hardwareConcurrency || 4;
+  if (cores >= 8) return 'fhd'; // 8+ threads (Core i5/i7, Ryzen 5/7) -> Full HD 1080p 30fps!
+  if (cores >= 5) return 'hd';  // 6 threads -> HD 720p 24fps!
+  return 'eco';                 // 2-4 threads -> Smooth 960x540 20fps!
 }
 
 function createDefaultProject() {
@@ -126,7 +164,7 @@ function createDefaultProject() {
     format: '16:9',
     sceneCount: 6,
     tone: 'Cinematic natural documentary storytelling with high suspense',
-    renderQuality: 'fhd',
+    renderQuality: detectOptimalRenderQuality(),
     colorGrade: 'natural-cinema',
     filmGrain: true,
     cinemaBars: false,
@@ -224,11 +262,16 @@ async function saveBlobToDisk(folder, filename, blobOrString) {
   const body = typeof blobOrString === 'string'
     ? new Blob([blobOrString], { type: 'text/plain;charset=utf-8' })
     : blobOrString;
+  if (!body || body.size === 0) {
+    throw new Error(`File ${filename} kosong (0 byte), gagal disimpan ke disk.`);
+  }
   const res = await fetch(`/api/export/save?folder=${encodeURIComponent(folder)}&filename=${encodeURIComponent(filename)}`, {
     method: 'POST',
     body,
   });
-  return res.ok ? await res.json() : null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Gagal menyimpan ${filename} (${res.status})`);
+  return data;
 }
 
 async function runParallelPool(items, concurrency, workerFn) {
@@ -254,13 +297,16 @@ const BROLL_SYNONYMS = {
   mind: ['thinking', 'window', 'alone', 'brain', 'focus', 'coffee', 'reading', 'book', 'nature', 'sunset'],
 };
 
-function pickBestMatchingBroll(scene, pool, usedUrls, requireUnused = false) {
+function pickBestMatchingBroll(scene, pool, usedUrls, requireUnused = false, minRelevance = 0) {
   if (!pool || pool.length === 0) return null;
   const available = pool.filter(c => !usedUrls.has(c.url));
   if (requireUnused && available.length === 0) return null;
   const candidates = available.length > 0 ? available : pool;
 
-  const sceneText = `${scene.stockKeyword || ''} ${scene.headline || ''} ${scene.visualPrompt || ''} ${scene.narration || ''}`.toLowerCase();
+  const kwText = (scene.stockKeyword || '').toLowerCase();
+  const promptText = (scene.visualPrompt || '').toLowerCase();
+  const sceneText = `${kwText} ${scene.headline || ''} ${promptText} ${scene.narration || ''}`.toLowerCase();
+  const kwWords = new Set(kwText.match(/[a-z0-9]{2,}/g) || []);
   const baseWords = new Set(sceneText.match(/[a-z0-9]{3,}/g) || []);
   const expanded = new Set(baseWords);
   for (const w of baseWords) {
@@ -268,22 +314,66 @@ function pickBestMatchingBroll(scene, pool, usedUrls, requireUnused = false) {
   }
 
   let bestScore = -1;
+  let bestRelevance = 0;
   let topMatches = [];
 
   for (const clip of candidates) {
-    const fileTokens = (clip.name || '').toLowerCase().match(/[a-z0-9]{2,}/g) || [];
-    let score = 0;
-    for (const tok of fileTokens) {
-      if (baseWords.has(tok)) score += 4;
-      else if (expanded.has(tok)) score += 2;
+    const vision = state.brollVisionIndex?.[clip.url];
+    let relevanceScore = 0;
+
+    if (vision && vision.sceneSummary) {
+      // PRIORITY 1: ACTUAL GEMINI VISION SCENE ANALYSIS (Sees REAL video content, ignores wrong folder/filename!)
+      const visText = [
+        vision.sceneSummary,
+        vision.action,
+        vision.mood,
+        ...(vision.subjects || []),
+        ...(vision.keywords || []),
+        ...(vision.bestForTopics || []),
+      ].join(' ').toLowerCase();
+      const visTokens = new Set(visText.match(/[a-z0-9]{3,}/g) || []);
+
+      for (const tok of visTokens) {
+        if (kwWords.has(tok)) relevanceScore += 9;
+        else if (baseWords.has(tok)) relevanceScore += 5;
+        else if (expanded.has(tok)) relevanceScore += 2.5;
+      }
+      // Cinema Director Shot-Type Bonus (close-up / wide / aerial / over-the-shoulder / medium)
+      if (vision.shotType && promptText.includes(vision.shotType)) {
+        relevanceScore += 6;
+      }
+    } else {
+      // Fallback when clip hasn't been analyzed by Gemini Vision yet: folder + filename matching
+      const labelText = `${clip.searchText || ''} ${clip.folder || ''} ${clip.name || ''}`.toLowerCase();
+      const fileTokens = labelText.match(/[a-z0-9]{2,}/g) || [];
+      for (const tok of fileTokens) {
+        if (kwWords.has(tok)) relevanceScore += 5;
+        else if (baseWords.has(tok)) relevanceScore += 3;
+        else if (expanded.has(tok)) relevanceScore += 1.5;
+      }
     }
-    if (clip.type === 'video') score += 1; // Prefer moving video over static photo
+
+    let score = relevanceScore;
+    if (clip.type === 'video') score += 1;
+    if (clip.sizeBytes && clip.sizeBytes <= 12 * 1024 * 1024) score += 1.5;
+    // Penalize heavy 4K UHD (3840/4096) files so crisp 1080p/720p clips play & render smoothly on Windows!
+    if (/(uhd|3840|4096)/i.test(clip.name || '') || (clip.sizeBytes && clip.sizeBytes > 16 * 1024 * 1024)) {
+      score -= 4.5;
+    }
+    if (vision?.sceneSummary) score += 2; // Slight preference for AI-verified clips
+
     if (score > bestScore) {
       bestScore = score;
+      bestRelevance = relevanceScore;
       topMatches = [clip];
-    } else if (score === bestScore) {
+    } else if (Math.abs(score - bestScore) < 0.8) {
       topMatches.push(clip);
     }
+  }
+
+  // Smart Relevance Gate: If NO local broll/ clip genuinely matches this scene's topic, let Robot hunt Internet Video/Photo!
+  if (minRelevance > 0 && bestRelevance < minRelevance) {
+    return null;
   }
 
   const chosen = topMatches[Math.floor(Math.random() * topMatches.length)] || candidates[0];
@@ -303,6 +393,97 @@ async function fetchLocalBrollClips() {
   }
 }
 
+async function loadBrollVisionIndex() {
+  if (!state.serverOnline || state.runtimeMode !== 'local') return {};
+  try {
+    const res = await fetch('/api/broll/vision');
+    if (res.ok) {
+      const data = await res.json();
+      if (data && typeof data === 'object') {
+        state.brollVisionIndex = data;
+      }
+    }
+  } catch {}
+  await updateBrollVisionStatusUI();
+  return state.brollVisionIndex;
+}
+
+async function saveBrollVisionPatch(patchObj) {
+  if (!state.serverOnline || state.runtimeMode !== 'local') return;
+  try {
+    await fetch('/api/broll/vision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patchObj),
+    });
+  } catch {}
+}
+
+async function updateBrollVisionStatusUI() {
+  const el = $('brollVisionStatusText');
+  if (!el) return;
+  if (!state.serverOnline || state.runtimeMode !== 'local') {
+    el.textContent = 'Tersedia di Mode PC Lokal (broll/)';
+    return;
+  }
+  const clips = await fetchLocalBrollClips();
+  const vids = clips.filter(c => c.type === 'video');
+  const analyzed = vids.filter(c => state.brollVisionIndex?.[c.url]?.sceneSummary).length;
+  el.textContent = vids.length === 0
+    ? 'Folder broll/ masih kosong'
+    : `${analyzed}/${vids.length} klip sudah dilihat & dipahami Gemini Vision`;
+}
+
+async function runBrollVisionAnalyzer() {
+  if (!state.serverOnline || state.runtimeMode !== 'local') {
+    toast('Fitur Analisa Isi Video broll/ berjalan di Mode PC Lokal (http://localhost:8787).');
+    return;
+  }
+  if (!state.settings.aiApiKey?.trim()) {
+    toast('Isi Gemini API Key dulu di menu 4. Pengaturan Robot agar AI Vision bisa melihat isi videomu.');
+    switchTab('settings');
+    return;
+  }
+  const clips = await fetchLocalBrollClips();
+  const vids = clips.filter(c => c.type === 'video');
+  if (vids.length === 0) {
+    toast('Folder broll/ masih kosong. Masukkan video .mp4 dulu.');
+    return;
+  }
+  await loadBrollVisionIndex();
+  const alreadyDone = vids.filter(c => state.brollVisionIndex?.[c.url]?.sceneSummary).length;
+  if (alreadyDone === vids.length) {
+    toast(`✅ Semua ${vids.length} video di folder broll/ sudah dianalisa oleh Gemini Vision!`);
+    return;
+  }
+
+  showBanner(
+    `🧠 Gemini Vision Melihat Isi Video broll/ (${alreadyDone}/${vids.length})...`,
+    'AI membaca adegan nyata di dalam tiap .mp4 (mengabaikan nama file)',
+    Math.max(5, Math.round((alreadyDone / vids.length) * 100))
+  );
+
+  const summary = await batchAnalyzeBrollVision(clips, state.brollVisionIndex, state.settings, async prog => {
+    if (prog.info) {
+      state.brollVisionIndex[prog.clip.url] = prog.info;
+      await saveBrollVisionPatch({ [prog.clip.url]: prog.info });
+    }
+    const pct = Math.round((prog.doneCount / Math.max(1, prog.total)) * 100);
+    showBanner(
+      `🧠 Gemini Vision Melihat Video (${prog.doneCount}/${prog.total})...`,
+      prog.info ? `👁️ Terlihat: "${prog.info.sceneSummary.slice(0, 82)}"` : `⚠️ Lewati: ${prog.clip.name}`,
+      pct
+    );
+    if ($('brollVisionStatusText')) {
+      $('brollVisionStatusText').textContent = `${prog.doneCount}/${prog.total} klip sudah dilihat & dipahami Gemini Vision`;
+    }
+  });
+
+  hideBanner();
+  await updateBrollVisionStatusUI();
+  toast(`🧠 Selesai! ${summary.doneCount}/${summary.total} klip broll/ kini dipahami isi adegannya oleh Gemini Vision (+${summary.newlyAnalyzed} baru)!`);
+}
+
 // --- Server & YouTube Status ---
 async function checkServerHealth() {
   const pill = $('serverStatusPill');
@@ -313,6 +494,9 @@ async function checkServerHealth() {
     state.serverOnline = true;
     state.runtimeMode = data.mode === 'cloud' ? 'cloud' : 'local';
     state.localVoices = data.voices || [];
+    if (state.runtimeMode === 'local') {
+      await syncSettingsWithLocalDisk();
+    }
     if (state.runtimeMode === 'local' && !state.settings.localVoice && state.localVoices.length > 0) {
       state.settings.localVoice = state.localVoices[0].name;
     }
@@ -331,6 +515,7 @@ async function checkServerHealth() {
     hydrateSettingsUI();
     loadExportsLibrary();
     refreshYouTubeStatus();
+    loadBrollVisionIndex();
   } catch {
     state.serverOnline = false;
     pill.innerHTML = `<span class="dot offline"></span><span>API Offline</span>`;
@@ -655,7 +840,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
       showBanner(`🤖 2-3/5 • Voice Studio (${vDone}/${total}) & Visual Realistis (${mDone}/${total})...`, 'Proses paralel kecepatan tinggi', pct);
     };
 
-    const voiceJob = runParallelPool(scenes, 3, async sc => {
+    const voiceJob = runParallelPool(scenes, 1, async sc => {
       try {
         const res = await synthesizeVoiceover(sc.narration, state.settings, 'en');
         sc.audioUrl = res.url;
@@ -670,25 +855,34 @@ async function runFullRobot(autoRenderAndUpload = true) {
 
     const usedBrollUrls = new Set();
     let veoWarnShown = false;
+    let internetDownloadedCount = 0;
+    const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
+    if (isLocalServer && Object.keys(state.brollVisionIndex || {}).length === 0) {
+      await loadBrollVisionIndex();
+    }
+    const hasVisionIndex = Object.keys(state.brollVisionIndex || {}).length > 0;
     const visMode = state.settings.visualProvider || 'ai-match';
     const visConcurrency = visMode === 'veo' ? 2 : 3;
     const visualJob = runParallelPool(scenes, visConcurrency, async (sc, i) => {
       try {
-        // Automatically use local broll/ MP4 clips whenever user drops videos into broll/ (Zero API Key needed!)
-        // In hybrid mode, each local MP4 is used at most once, and remaining scenes smoothly fill with Modern HD visuals.
+        // Smart Vision-Guided Hybrid Selector:
+        // If local broll/ has a genuinely relevant clip (verified by Gemini Vision!), use it.
+        // If NO local clip fits the specific scene (score < gate), automatically hunt & download a matching HD video/image from the internet!
+        const minRelGate = visMode === 'broll-first' ? 0 : (hasVisionIndex ? 5 : 3);
         const useLocalClip = localBrollPool.length > 0 && visMode !== 'veo'
-          ? pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, visMode !== 'broll-first')
+          ? pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, visMode !== 'broll-first', minRelGate)
           : null;
 
         if (useLocalClip) {
           sc.mediaUrl = useLocalClip.url;
           sc.mediaType = useLocalClip.type;
         } else {
-          const vis = await fetchSceneVisual(sc, state.settings, state.project.format);
+          const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer });
           if (vis.warning && !veoWarnShown) {
             veoWarnShown = true;
             toast(`💡 ${vis.warning}`);
           }
+          if (vis.downloadedToBroll) internetDownloadedCount++;
           if (vis.url) {
             sc.mediaUrl = vis.url;
             sc.mediaType = vis.type;
@@ -702,6 +896,14 @@ async function runFullRobot(autoRenderAndUpload = true) {
     });
 
     await Promise.all([voiceJob, visualJob]);
+    const localVidCount = scenes.filter(s => s.mediaType === 'video').length;
+    if (internetDownloadedCount > 0) {
+      toast(`🌐 ${internetDownloadedCount} video HD baru ditemukan & didownload otomatis dari internet ke broll/09_auto_downloaded_internet/!`);
+    } else if (localVidCount > 0) {
+      toast(hasVisionIndex
+        ? `🧠 ${localVidCount}/${total} scene dipilih berdasarkan Analisa Isi Video Gemini Vision!`
+        : `🎬 ${localVidCount}/${total} scene memakai video .mp4 asli dari folder broll/!`);
+    }
 
     // STAGE 4: YPP Monetization Shield Auto-Sanitize + Chapters + Thumbnail
     sanitizeProjectForMonetization(state.project);
@@ -1070,11 +1272,18 @@ function renderCompactScenes() {
   const container = $('scenesContainer');
   container.innerHTML = state.project.scenes.map((s, idx) => {
     let thumb = `<div class="scene-thumb-placeholder">⏳ Belum ada visual</div>`;
+    const visionInfo = s.mediaUrl ? state.brollVisionIndex?.[s.mediaUrl] : null;
     if (s.mediaUrl && s.mediaType === 'video') {
-      thumb = `<video src="${s.mediaUrl}" muted loop autoplay playsinline></video><span class="media-type-tag">🎥 VIDEO</span>`;
+      // CRITICAL PERF FIX: Never autoplay 6 background <video> decoders inside scene cards!
+      // preload="metadata" + #t=0.5 shows a crisp still preview frame with 0% CPU/GPU decode overhead during render!
+      const previewSrc = s.mediaUrl.includes('#') ? s.mediaUrl : `${s.mediaUrl}#t=0.5`;
+      thumb = `<video src="${previewSrc}" muted preload="metadata" playsinline></video><span class="media-type-tag">${visionInfo ? '🧠 VISION VIDEO' : '🎥 VIDEO'}</span>`;
     } else if (s.mediaUrl) {
       thumb = `<img src="${s.mediaUrl}" alt="Scene ${idx + 1}" /><span class="media-type-tag">🖼️ REAL PHOTO</span>`;
     }
+    const visionHint = visionInfo?.sceneSummary
+      ? `<div style="font-size:10.5px;color:#67e8f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${visionInfo.sceneSummary.replace(/"/g, '&quot;')}">👁️ ${visionInfo.sceneSummary}</div>`
+      : '';
     return `
       <div class="compact-scene-card">
         <div class="scene-thumb-box">${thumb}</div>
@@ -1083,6 +1292,7 @@ function renderCompactScenes() {
           <span class="badge badge-green">${s.audioDuration ? s.audioDuration + 's' : s.duration + 's'}</span>
         </div>
         <div style="font-size:11.5px;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${s.narration}</div>
+        ${visionHint}
         <div class="btn-row">
           <button class="btn btn-secondary btn-sm btn-reroll-vis" data-idx="${idx}">🔄 Ganti</button>
           <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
@@ -1098,7 +1308,8 @@ function renderCompactScenes() {
     const idx = Number(btn.dataset.idx);
     btn.disabled = true;
     btn.textContent = '⏳';
-    const vis = await fetchSceneVisual(state.project.scenes[idx], state.settings, state.project.format);
+    const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
+    const vis = await fetchSceneVisual(state.project.scenes[idx], state.settings, state.project.format, { isLocalServer });
     if (vis.url) {
       state.project.scenes[idx].mediaUrl = vis.url;
       state.project.scenes[idx].mediaType = vis.type;
@@ -1413,14 +1624,17 @@ function bindAllEvents() {
   };
   $('btnOpenBrollFolder').addEventListener('click', openBrollDir);
   $('btnOpenBrollFolderSettings').addEventListener('click', openBrollDir);
+  if ($('btnAnalyzeBrollVision')) $('btnAnalyzeBrollVision').addEventListener('click', runBrollVisionAnalyzer);
+  if ($('btnAnalyzeBrollVisionSettings')) $('btnAnalyzeBrollVisionSettings').addEventListener('click', runBrollVisionAnalyzer);
 
   $('btnFetchAllVisuals').addEventListener('click', async () => {
     let done = 0;
+    const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     await runParallelPool(state.project.scenes, 3, async (sc, i) => {
-      const vis = await fetchSceneVisual(sc, state.settings, state.project.format);
+      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer });
       if (vis.url) { sc.mediaUrl = vis.url; sc.mediaType = vis.type; if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url; }
       done++;
-      showBanner(`🔄 Mengganti Visual Realistis (${done}/${state.project.scenes.length})...`, sc.stockKeyword, Math.round((done / state.project.scenes.length) * 100));
+      showBanner(`🔄 Melacak & Mengunduh Visual Internet (${done}/${state.project.scenes.length})...`, sc.stockKeyword, Math.round((done / state.project.scenes.length) * 100));
     });
     hideBanner();
     renderAllViews();
