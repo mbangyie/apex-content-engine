@@ -766,10 +766,10 @@ async function pickLiveViralTopicForNiche() {
     ];
     if (chips.length > 0) renderQuickIdeas(chips);
 
-    // 55% Breaking News Story (ultra-timely!) vs 45% High-Demand YouTube Search Trend
-    if (freshNews.length > 0 && (Math.random() < 0.55 || freshSearch.length === 0)) {
+    // 75% Real Breaking News Story (ultra-timely today's US news!) vs 25% High-Demand YouTube Search Trend
+    if (freshNews.length > 0 && (Math.random() < 0.75 || freshSearch.length === 0)) {
       const pickedNews = freshNews[Math.floor(Math.random() * Math.min(6, freshNews.length))];
-      return { topic: pickedNews.title, newsContext: newsList.slice(0, 6), fromNews: true };
+      return { topic: pickedNews.title, newsContext: newsList.slice(0, 6), fromNews: true, sourceName: pickedNews.source || 'US Breaking News' };
     }
     if (freshSearch.length > 0) {
       const picked = freshSearch[Math.floor(Math.random() * Math.min(10, freshSearch.length))];
@@ -777,7 +777,7 @@ async function pickLiveViralTopicForNiche() {
       return { topic: formatted, newsContext: newsList.slice(0, 6), fromNews: false };
     }
     if (newsList.length > 0) {
-      return { topic: newsList[0].title, newsContext: newsList.slice(0, 6), fromNews: true };
+      return { topic: newsList[0].title, newsContext: newsList.slice(0, 6), fromNews: true, sourceName: newsList[0].source || 'US Breaking News' };
     }
   } catch {}
 
@@ -890,10 +890,9 @@ async function runFullRobot(autoRenderAndUpload = true) {
     const visConcurrency = visMode === 'veo' ? 2 : 3;
     const visualJob = runParallelPool(scenes, visConcurrency, async (sc, i) => {
       try {
-        // Smart Vision-Guided Hybrid Selector:
-        // If local broll/ has a genuinely relevant clip (verified by Gemini Vision!), use it.
-        // If NO local clip fits the specific scene (score < gate), automatically hunt & download a matching HD video/image from the internet!
-        const minRelGate = visMode === 'broll-first' ? 0 : (hasVisionIndex ? 5 : 3);
+        // Smart Vision-Guided Hybrid Selector (MOVING VIDEO FIRST!):
+        // Use relevant local/SD-card moving .mp4 B-Roll whenever matched, else fetch live moving HD Internet Video (Wikimedia/NASA)!
+        const minRelGate = visMode === 'broll-first' ? 0 : (hasVisionIndex ? 2 : 1);
         const useLocalClip = localBrollPool.length > 0 && visMode !== 'veo'
           ? pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, visMode !== 'broll-first', minRelGate)
           : null;
@@ -1516,7 +1515,9 @@ function bindAllEvents() {
     state.project.name = topic.slice(0, 44);
     $('topicInput').value = topic;
     $('projectTitleInput').value = state.project.name;
-    toast(picked?.fromNews ? `📰 Breaking News dipilih: "${topic}"` : `🔥 Topik Tren US dipilih: "${topic}"`);
+    toast(picked?.fromNews
+      ? `📰 Berita Aktual US (${picked.sourceName || 'Live News'}): "${topic}"`
+      : `🔥 Topik Tren YouTube US: "${topic}"`);
   });
 
   $('btnScanLiveTrendsQuick').addEventListener('click', async () => {
@@ -1662,10 +1663,118 @@ function bindAllEvents() {
     toast(`🧠 ${clips.length} klip folder broll/ dicocokkan otomatis dengan narasi tiap scene!`);
   });
 
+  // --- Persistent SD Card / Memori Card Folder Handle (IndexedDB) for HP & Mobile PWA ---
+  const openSdCardHandleDb = () => new Promise((resolve, reject) => {
+    try {
+      const req = indexedDB.open('apex_sdcard_broll_db', 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('handles')) req.result.createObjectStore('handles'); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    } catch (e) { reject(e); }
+  });
+  const saveSdCardDirHandle = async handle => {
+    try {
+      const db = await openSdCardHandleDb();
+      const tx = db.transaction('handles', 'readwrite');
+      tx.objectStore('handles').put(handle, 'brollDir');
+    } catch {}
+  };
+  const loadSdCardDirHandle = async () => {
+    try {
+      const db = await openSdCardHandleDb();
+      return await new Promise(resolve => {
+        const tx = db.transaction('handles', 'readonly');
+        const r = tx.objectStore('handles').get('brollDir');
+        r.onsuccess = () => resolve(r.result || null);
+        r.onerror = () => resolve(null);
+      });
+    } catch { return null; }
+  };
+
+  const scanDirectoryHandleClips = async (dirHandle, folderLabel = 'sdcard_broll', depth = 0) => {
+    const found = [];
+    if (depth > 2) return found;
+    for await (const [name, entry] of dirHandle.entries()) {
+      if (entry.kind === 'directory') {
+        const sub = await scanDirectoryHandleClips(entry, name, depth + 1);
+        found.push(...sub);
+      } else if (entry.kind === 'file' && /\.(mp4|webm|mov|m4v)$/i.test(name)) {
+        try {
+          const f = await entry.getFile();
+          if (f.size >= 50 * 1024) {
+            found.push({ file: f, folder: folderLabel, name: f.name });
+          }
+        } catch {}
+      }
+      if (found.length >= 120) break;
+    }
+    return found;
+  };
+
+  const applyMobileFileListToPool = async fileItems => {
+    if (!fileItems.length) return;
+    const mobCache = loadMobileVisionCache();
+    const added = fileItems.map(({ file, folder }) => {
+      const url = URL.createObjectURL(file);
+      const sig = `${file.name}_${file.size}`;
+      if (mobCache[sig]) state.brollVisionIndex[url] = mobCache[sig];
+      return {
+        name: file.name,
+        folder: folder || 'sdcard_hp',
+        searchText: `${folder || ''} ${file.name}`.trim(),
+        type: file.type?.startsWith('image/') ? 'image' : 'video',
+        sizeBytes: file.size,
+        url,
+      };
+    });
+    state.mobileBrollPool = [...added, ...state.mobileBrollPool].slice(0, 120);
+    const used = new Set();
+    state.project.scenes.forEach(sc => {
+      const c = pickBestMatchingBroll(sc, state.mobileBrollPool, used, false, 0);
+      if (c) {
+        sc.mediaUrl = c.url;
+        sc.mediaType = c.type;
+      }
+    });
+    await updateBrollVisionStatusUI();
+    renderAllViews();
+    videoEngine.loadProject(state.project, state.videoMode);
+  };
+
   const openBrollDir = async () => {
-    if (!state.serverOnline || state.runtimeMode !== 'local') { toast('Di HP gunakan tombol "📂 Upload Banyak Video .MP4".'); return; }
-    await fetch('/api/broll/open', { method: 'POST' });
-    toast('📁 Folder broll/ terbuka — taruh klip .mp4 di sini agar otomatis dipakai Robot!');
+    if (state.serverOnline && state.runtimeMode === 'local') {
+      await fetch('/api/broll/open', { method: 'POST' });
+      toast('📁 Folder broll/ terbuka — taruh klip .mp4 di sini agar otomatis dipakai Robot!');
+      return;
+    }
+    // On HP / Cloud: Try persistent SD Card / Memori Card Folder Picker (File System Access API) first!
+    if (typeof window.showDirectoryPicker === 'function') {
+      try {
+        let dirHandle = await loadSdCardDirHandle();
+        if (dirHandle) {
+          const perm = await dirHandle.requestPermission({ mode: 'read' }).catch(() => 'denied');
+          if (perm !== 'granted') dirHandle = null;
+        }
+        if (!dirHandle) {
+          dirHandle = await window.showDirectoryPicker({ id: 'apex-broll-sdcard', mode: 'read' });
+          await saveSdCardDirHandle(dirHandle);
+        }
+        toast('📂 Memindai folder broll/ di Memori Card...');
+        const items = await scanDirectoryHandleClips(dirHandle, dirHandle.name || 'sdcard_broll', 0);
+        if (items.length > 0) {
+          await applyMobileFileListToPool(items);
+          toast(`📱 Tersambung ke folder "${dirHandle.name}" (${items.length} video .MP4 siap dipakai & disimpan untuk 1-tap berikutnya)!`);
+          return;
+        }
+        toast(`⚠️ Tidak ditemukan file .mp4 di dalam folder "${dirHandle.name}".`);
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+      }
+    }
+    // Fallback for Android Chrome builds without showDirectoryPicker: open multi-video picker directly
+    toast('📱 Pilih semua file .MP4 dari folder broll/ di Memori Card HP kamu...');
+    $('inputBulkBrollUpload').click();
   };
   $('btnOpenBrollFolder').addEventListener('click', openBrollDir);
   $('btnOpenBrollFolderSettings').addEventListener('click', openBrollDir);
