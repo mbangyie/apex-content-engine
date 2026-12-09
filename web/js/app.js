@@ -38,6 +38,7 @@ const SETTINGS_KEY = 'apex_content_engine_settings_v2';
 const USED_TOPICS_KEY = 'apex_used_topics_history_v1';
 const CLOUD_YT_CLIENT_KEY = 'apex_cloud_yt_client_id_v1';
 const CLOUD_YT_TOKEN_KEY = 'apex_cloud_yt_token_v1';
+const MOBILE_VISION_KEY = 'apex_mobile_broll_vision_v1';
 
 function loadCloudYtToken() {
   try {
@@ -69,6 +70,7 @@ const state = {
   runtimeMode: 'local',
   localVoices: [],
   brollVisionIndex: {},
+  mobileBrollPool: [],
   videoMode: 'full',
   lastRenderedBundle: null,
   cloudBlobs: new Map(),
@@ -382,63 +384,84 @@ function pickBestMatchingBroll(scene, pool, usedUrls, requireUnused = false, min
 }
 
 async function fetchLocalBrollClips() {
-  if (!state.serverOnline || state.runtimeMode !== 'local') return [];
+  if (!state.serverOnline || state.runtimeMode !== 'local') {
+    return Array.isArray(state.mobileBrollPool) ? state.mobileBrollPool : [];
+  }
   try {
     const res = await fetch('/api/broll');
-    if (!res.ok) return [];
+    if (!res.ok) return state.mobileBrollPool || [];
     const data = await res.json();
-    return Array.isArray(data.clips) ? data.clips : [];
+    const diskClips = Array.isArray(data.clips) ? data.clips : [];
+    return [...diskClips, ...(state.mobileBrollPool || [])];
   } catch {
-    return [];
+    return state.mobileBrollPool || [];
   }
 }
 
+function loadMobileVisionCache() {
+  try { return JSON.parse(localStorage.getItem(MOBILE_VISION_KEY) || '{}'); } catch { return {}; }
+}
+function saveMobileVisionCache(obj) {
+  try { localStorage.setItem(MOBILE_VISION_KEY, JSON.stringify(obj)); } catch {}
+}
+
 async function loadBrollVisionIndex() {
-  if (!state.serverOnline || state.runtimeMode !== 'local') return {};
-  try {
-    const res = await fetch('/api/broll/vision');
-    if (res.ok) {
-      const data = await res.json();
-      if (data && typeof data === 'object') {
-        state.brollVisionIndex = data;
+  if (state.serverOnline && state.runtimeMode === 'local') {
+    try {
+      const res = await fetch('/api/broll/vision');
+      if (res.ok) {
+        const data = await res.json();
+        if (data && typeof data === 'object') {
+          state.brollVisionIndex = { ...state.brollVisionIndex, ...data };
+        }
       }
+    } catch {}
+  } else {
+    // On HP/Cloud: hydrate vision entries for SD Card / Gallery clips matched by filename+size!
+    const mobCache = loadMobileVisionCache();
+    for (const c of (state.mobileBrollPool || [])) {
+      const sig = `${c.name}_${c.sizeBytes}`;
+      if (mobCache[sig]) state.brollVisionIndex[c.url] = mobCache[sig];
     }
-  } catch {}
+  }
   await updateBrollVisionStatusUI();
   return state.brollVisionIndex;
 }
 
-async function saveBrollVisionPatch(patchObj) {
-  if (!state.serverOnline || state.runtimeMode !== 'local') return;
-  try {
-    await fetch('/api/broll/vision', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patchObj),
-    });
-  } catch {}
+async function saveBrollVisionPatch(patchObj, clipObj = null) {
+  if (state.serverOnline && state.runtimeMode === 'local') {
+    try {
+      await fetch('/api/broll/vision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patchObj),
+      });
+    } catch {}
+  } else if (clipObj && patchObj?.[clipObj.url]) {
+    const mobCache = loadMobileVisionCache();
+    mobCache[`${clipObj.name}_${clipObj.sizeBytes}`] = patchObj[clipObj.url];
+    saveMobileVisionCache(mobCache);
+  }
 }
 
 async function updateBrollVisionStatusUI() {
   const el = $('brollVisionStatusText');
   if (!el) return;
-  if (!state.serverOnline || state.runtimeMode !== 'local') {
-    el.textContent = 'Tersedia di Mode PC Lokal (broll/)';
-    return;
-  }
   const clips = await fetchLocalBrollClips();
   const vids = clips.filter(c => c.type === 'video');
   const analyzed = vids.filter(c => state.brollVisionIndex?.[c.url]?.sceneSummary).length;
+  if (!state.serverOnline || state.runtimeMode !== 'local') {
+    el.textContent = vids.length === 0
+      ? 'Di HP: pilih video .mp4 dari Memori Card lewat Tab 2 ("📂 Upload Banyak Video .MP4")'
+      : `📱 ${analyzed}/${vids.length} klip Memori Card HP sudah dilihat Gemini Vision`;
+    return;
+  }
   el.textContent = vids.length === 0
     ? 'Folder broll/ masih kosong'
     : `${analyzed}/${vids.length} klip sudah dilihat & dipahami Gemini Vision`;
 }
 
 async function runBrollVisionAnalyzer() {
-  if (!state.serverOnline || state.runtimeMode !== 'local') {
-    toast('Fitur Analisa Isi Video broll/ berjalan di Mode PC Lokal (http://localhost:8787).');
-    return;
-  }
   if (!state.settings.aiApiKey?.trim()) {
     toast('Isi Gemini API Key dulu di menu 4. Pengaturan Robot agar AI Vision bisa melihat isi videomu.');
     switchTab('settings');
@@ -447,18 +470,20 @@ async function runBrollVisionAnalyzer() {
   const clips = await fetchLocalBrollClips();
   const vids = clips.filter(c => c.type === 'video');
   if (vids.length === 0) {
-    toast('Folder broll/ masih kosong. Masukkan video .mp4 dulu.');
+    toast(state.runtimeMode === 'local'
+      ? 'Folder broll/ masih kosong. Masukkan video .mp4 dulu.'
+      : 'Di HP: pilih dulu video .mp4 dari Memori Card lewat Tab 2 ("📂 Upload Banyak Video .MP4")!');
     return;
   }
   await loadBrollVisionIndex();
   const alreadyDone = vids.filter(c => state.brollVisionIndex?.[c.url]?.sceneSummary).length;
   if (alreadyDone === vids.length) {
-    toast(`✅ Semua ${vids.length} video di folder broll/ sudah dianalisa oleh Gemini Vision!`);
+    toast(`✅ Semua ${vids.length} video B-Roll sudah dianalisa oleh Gemini Vision!`);
     return;
   }
 
   showBanner(
-    `🧠 Gemini Vision Melihat Isi Video broll/ (${alreadyDone}/${vids.length})...`,
+    `🧠 Gemini Vision Melihat Isi Video (${alreadyDone}/${vids.length})...`,
     'AI membaca adegan nyata di dalam tiap .mp4 (mengabaikan nama file)',
     Math.max(5, Math.round((alreadyDone / vids.length) * 100))
   );
@@ -466,7 +491,7 @@ async function runBrollVisionAnalyzer() {
   const summary = await batchAnalyzeBrollVision(clips, state.brollVisionIndex, state.settings, async prog => {
     if (prog.info) {
       state.brollVisionIndex[prog.clip.url] = prog.info;
-      await saveBrollVisionPatch({ [prog.clip.url]: prog.info });
+      await saveBrollVisionPatch({ [prog.clip.url]: prog.info }, prog.clip);
     }
     const pct = Math.round((prog.doneCount / Math.max(1, prog.total)) * 100);
     showBanner(
@@ -481,7 +506,7 @@ async function runBrollVisionAnalyzer() {
 
   hideBanner();
   await updateBrollVisionStatusUI();
-  toast(`🧠 Selesai! ${summary.doneCount}/${summary.total} klip broll/ kini dipahami isi adegannya oleh Gemini Vision (+${summary.newlyAnalyzed} baru)!`);
+  toast(`🧠 Selesai! ${summary.doneCount}/${summary.total} klip kini dipahami isi adegannya oleh Gemini Vision (+${summary.newlyAnalyzed} baru)!`);
 }
 
 // --- Server & YouTube Status ---
@@ -1586,18 +1611,38 @@ function bindAllEvents() {
   $('btnOpenExportsFolder').addEventListener('click', () => openExportsFolderInOS(''));
   $('btnRefreshRenderedList').addEventListener('click', loadExportsLibrary);
 
-  // Bulk B-Roll & Local broll/ Folder
-  $('inputBulkBrollUpload').addEventListener('change', e => {
+  // Bulk B-Roll (Supports HP Memory Card / SD Card Pool + Persistent Mobile Gemini Vision Cache!)
+  $('inputBulkBrollUpload').addEventListener('change', async e => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
-    state.project.scenes.forEach((sc, i) => {
-      const f = files[i % files.length];
-      sc.mediaUrl = URL.createObjectURL(f);
-      sc.mediaType = f.type.startsWith('video/') ? 'video' : 'image';
+    const mobCache = loadMobileVisionCache();
+    const added = files.map(f => {
+      const url = URL.createObjectURL(f);
+      const sig = `${f.name}_${f.size}`;
+      if (mobCache[sig]) state.brollVisionIndex[url] = mobCache[sig];
+      return {
+        name: f.name,
+        folder: 'sdcard_hp',
+        searchText: f.name,
+        type: f.type.startsWith('video/') ? 'video' : 'image',
+        sizeBytes: f.size,
+        url,
+      };
     });
+    state.mobileBrollPool = [...added, ...state.mobileBrollPool].slice(0, 80);
+
+    const used = new Set();
+    state.project.scenes.forEach(sc => {
+      const c = pickBestMatchingBroll(sc, state.mobileBrollPool, used, false, 0);
+      if (c) {
+        sc.mediaUrl = c.url;
+        sc.mediaType = c.type;
+      }
+    });
+    await updateBrollVisionStatusUI();
     renderAllViews();
     videoEngine.loadProject(state.project, state.videoMode);
-    toast(`🎥 ${files.length} file B-Roll terpasang ke seluruh scene!`);
+    toast(`📱 ${files.length} video Memori Card dimuat ke stok B-Roll HP (100% offline, 0 kuota) & otomatis dipakai Autopilot!`);
     e.target.value = '';
   });
 
