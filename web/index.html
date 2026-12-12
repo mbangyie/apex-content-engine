@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="APEX Robot" />
-  <title>APEX Content Robot v4.0 — Autonomous Global Monetization Engine</title>
+  <title>APEX Content Robot v5.4 — Smart Trend, Internet Video & Policy-Safe Engine</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
@@ -24,7 +24,7 @@
         <div class="brand-logo">🤖</div>
         <div>
           <h1>APEX ROBOT</h1>
-          <span class="brand-sub">Auto Content Factory v5.2</span>
+          <span class="brand-sub">Auto Content Factory v5.4.2</span>
         </div>
       </div>
 
@@ -108,7 +108,7 @@
       <section class="tab-panel active" id="tab-robot">
         <div class="hero-card">
           <div class="hero-header">
-            <span class="eyebrow">APEX AUTONOMOUS CONTENT ROBOT v4.0 • REALISTIC CINEMA • FAST MONETIZATION</span>
+            <span class="eyebrow">APEX AUTONOMOUS CONTENT ROBOT v5.4 • SMART INTERNET VIDEO • POLICY-SAFE TREND AI</span>
             <h2>Mesin Pembuat Konten Otomatis Target Dolar Luar Negeri</h2>
             <p>Cukup 1 klik — robot otomatis meriset tren US/UK, menulis skrip retensi tinggi, merekam suara studio, memasang visual nyata (anti-slide kosong), mengaktifkan Filter YPP 100/100, merender video, hingga auto-upload ke YouTube tepat di Waktu Emas.</p>
           </div>
@@ -319,20 +319,34 @@
           </div>
 
           <div class="card">
-            <div class="card-header">
-              <h3>🚀 Metadata SEO Siap Upload (Auto-Clean)</h3>
-              <p>Otomatis dipakai YouTube Auto-Uploader atau tinggal copy untuk TikTok/Reels</p>
+            <div class="card-header spread">
+              <div>
+                <h3>🚀 Metadata SEO & 🌐 Auto-Dubbing 8 Bahasa</h3>
+                <p>Pilih judul CTR tertinggi, edit Pinned Comment, atau dubbing global</p>
+              </div>
+              <div class="btn-row">
+                <select id="dubLangSelect" class="compact-select" title="Pilih Bahasa Dubbing Global"></select>
+                <button class="btn btn-gold btn-sm" id="btnRunAutoDub">🌐 Dubbing</button>
+              </div>
             </div>
             <div class="field">
-              <label>Judul Viral</label>
+              <label>Pilihan Judul Viral A/B/C (Klik untuk pilih CTR tertinggi)</label>
+              <div id="abTitlesContainer" class="trend-results" style="margin-bottom:8px;max-height:110px;"></div>
               <div class="input-group">
                 <input type="text" id="selectedTitleInput" />
                 <button class="btn btn-secondary btn-sm copy-btn" data-copy="selectedTitleInput">Copy</button>
               </div>
             </div>
             <div class="field" style="margin-top:10px;">
+              <label>💬 Pinned Comment Pancingan Interaksi (Auto-Post setelah Upload)</label>
+              <div class="input-group">
+                <input type="text" id="pinnedCommentInput" placeholder="Komentar pertama pancingan debat audiens..." />
+                <button class="btn btn-secondary btn-sm copy-btn" data-copy="pinnedCommentInput">Copy</button>
+              </div>
+            </div>
+            <div class="field" style="margin-top:10px;">
               <label>Deskripsi SEO + Chapters (Bebas Placeholder)</label>
-              <textarea id="seoDescriptionInput" rows="6"></textarea>
+              <textarea id="seoDescriptionInput" rows="5"></textarea>
               <div class="btn-row" style="margin-top:6px;">
                 <button class="btn btn-secondary btn-sm copy-btn" data-copy="seoDescriptionInput">📋 Copy Deskripsi</button>
                 <button class="btn btn-ghost btn-sm" id="btnDownloadSrt">⬇️ Download .SRT</button>
@@ -432,7 +446,7 @@
               </div>
               <div class="field">
                 <label>Model AI</label>
-                <input type="text" id="cfgAiModel" value="gemini-3.5-flash-lite" />
+                <input type="text" id="cfgAiModel" value="gemini-2.5-flash" />
               </div>
               <div class="field span-2">
                 <label>Gemini / AI API Key</label>
@@ -542,6 +556,6 @@
   </nav>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/app.js?v=5.4.2"></script>
 </body>
 </html>

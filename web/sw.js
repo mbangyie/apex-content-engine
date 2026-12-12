@@ -1,5 +1,5 @@
 // Lightweight Network-First Service Worker for APEX Content Engine PWA
-const CACHE_NAME = 'apex-studio-v5-4';
+const CACHE_NAME = 'apex-studio-v5-9-fixed';
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -26,8 +26,8 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  // Never intercept API calls, exports, or non-GET requests
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/exports/')) {
+  // Never intercept API calls, exports, broll, JS modules, or non-GET requests (prevents stale module mismatch!)
+  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/exports/') || url.pathname.startsWith('/broll/') || url.pathname.startsWith('/js/')) {
     return;
   }
 
