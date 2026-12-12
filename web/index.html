@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="APEX Robot" />
-  <title>APEX Content Robot v5.4 — Smart Trend, Internet Video & Policy-Safe Engine</title>
+  <title>APEX Content Robot v5.5 PRO — Internet Cinema, Auto-Cleanup & Global Monetization</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
@@ -24,7 +24,7 @@
         <div class="brand-logo">🤖</div>
         <div>
           <h1>APEX ROBOT</h1>
-          <span class="brand-sub">Auto Content Factory v5.4.2</span>
+          <span class="brand-sub">Broadcast Content Studio v5.5 PRO</span>
         </div>
       </div>
 
@@ -108,7 +108,7 @@
       <section class="tab-panel active" id="tab-robot">
         <div class="hero-card">
           <div class="hero-header">
-            <span class="eyebrow">APEX AUTONOMOUS CONTENT ROBOT v5.4 • SMART INTERNET VIDEO • POLICY-SAFE TREND AI</span>
+            <span class="eyebrow">APEX STUDIO v5.5 PRO • INTERNET-FIRST CINEMA • AUTO-CLEANUP • TIER-1 MONETIZATION</span>
             <h2>Mesin Pembuat Konten Otomatis Target Dolar Luar Negeri</h2>
             <p>Cukup 1 klik — robot otomatis meriset tren US/UK, menulis skrip retensi tinggi, merekam suara studio, memasang visual nyata (anti-slide kosong), mengaktifkan Filter YPP 100/100, merender video, hingga auto-upload ke YouTube tepat di Waktu Emas.</p>
           </div>
@@ -149,9 +149,10 @@
             <div class="field">
               <label>Mesin Visual (Kesesuaian Narasi)</label>
               <select id="robotVisualModeSelect">
-                <option value="ai-match" selected>🎯 AI Photorealistic 100% Pas Narasi (Gratis)</option>
+                <option value="internet-first" selected>🌐 Internet-First Cinema (Variasi Maksimal Pas Narasi)</option>
+                <option value="ai-only">🎨 100% AI Photorealistic Cinema (Unik Tiap Scene)</option>
                 <option value="veo">🎬 Google Veo AI Video (Text-to-Video • Billing)</option>
-                <option value="broll-first">🎥 Stok Video Kamera Asli (broll/ + Pexels)</option>
+                <option value="broll-first">🎥 Hybrid: Stok broll/ + Internet (Anti-Duplikat)</option>
               </select>
             </div>
             <div class="field">
@@ -295,7 +296,7 @@
               <button class="btn btn-secondary btn-sm" id="btnApplyLocalBrollPool">🎞️ Pakai Folder broll/</button>
               <button class="btn btn-gold btn-sm" id="btnAnalyzeBrollVision">🧠 Analisa Isi Video (AI Vision)</button>
               <button class="btn btn-ghost btn-sm" id="btnOpenBrollFolder">📁 Buka broll/</button>
-              <button class="btn btn-secondary btn-sm" id="btnFetchAllVisuals">🔄 Ganti Semua Visual</button>
+              <button class="btn btn-primary btn-sm" id="btnFetchAllVisuals">🌐 Ganti Semua dari Internet</button>
             </div>
           </div>
           <div id="scenesContainer" class="compact-scenes-grid"></div>
@@ -363,6 +364,7 @@
               <p id="exportsPathHint">Folder lokal exports/</p>
             </div>
             <div class="btn-row">
+              <button class="btn btn-danger btn-sm" id="btnCleanupExportsUploaded">🧹 Bersihkan Hasil Terupload</button>
               <button class="btn btn-secondary btn-sm" id="btnOpenExportsFolder">📂 Buka Folder exports/</button>
               <button class="btn btn-ghost btn-sm" id="btnRefreshRenderedList">🔄 Refresh</button>
             </div>
@@ -407,22 +409,38 @@
           </div>
 
           <div class="quick-actions-row">
+            <label class="checkbox-pill" style="border-color: rgba(6, 182, 212, 0.45); background: rgba(6, 182, 212, 0.10);">
+              <input type="checkbox" id="chkAutoCleanupUploaded" checked />
+              <span>🧹 <strong>Auto-Bersihkan</strong> file video & antrean begitu sukses upload ke YouTube</span>
+            </label>
             <label class="checkbox-pill">
               <input type="checkbox" id="chkAutoUploadDaemon" />
-              <span>🤖 Auto-Upload Worker (Cek & upload otomatis tiap 30 detik)</span>
+              <span>🤖 Auto-Upload Worker (tiap 30 detik)</span>
             </label>
-            <button class="btn btn-gold btn-sm" id="btnBatchAutoUploadQueue">🚀 Upload Semua Antrean Sekarang</button>
+            <button class="btn btn-gold btn-sm" id="btnBatchAutoUploadQueue">🚀 Upload Semua Antrean</button>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header spread">
             <div>
-              <h3>📅 Antrean Video Siap Upload & Terjadwal Waktu Emas</h3>
-              <p id="scheduleCountText">0 video di antrean</p>
+              <h3>📅 Antrean Video Aktif (Menunggu Upload)</h3>
+              <p id="scheduleCountText">0 video menunggu upload</p>
             </div>
+            <button class="btn btn-danger btn-sm" id="btnCleanupUploaded">🧹 Bersihkan yang Sudah Terupload</button>
           </div>
           <div id="scheduleQueueList" class="list-stack"></div>
+        </div>
+
+        <div class="card" style="border-color: rgba(16, 185, 129, 0.25);">
+          <div class="card-header spread">
+            <div>
+              <h3>✅ Riwayat Sukses Upload YouTube (File Video Sudah Dibersihkan)</h3>
+              <p id="uploadHistoryCountText">0 video terarsip ringan</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="btnClearUploadHistory">🗑️ Hapus Riwayat</button>
+          </div>
+          <div id="uploadHistoryList" class="list-stack"></div>
         </div>
       </section>
 
@@ -472,9 +490,10 @@
               <div class="field">
                 <label>Mesin Visual Default</label>
                 <select id="cfgVisualProvider">
-                  <option value="ai-match">🎯 AI Photorealistic 100% Pas Narasi (Gratis)</option>
+                  <option value="internet-first" selected>🌐 Internet-First Cinema (Variasi Maksimal Pas Narasi)</option>
+                  <option value="ai-only">🎨 100% AI Photorealistic Cinema (Unik Tiap Scene)</option>
                   <option value="veo">🎬 Google Veo AI Video (Text-to-Video • Billing)</option>
-                  <option value="broll-first">🎥 Stok Video Kamera Asli (broll/ + Pexels)</option>
+                  <option value="broll-first">🎥 Hybrid: Stok broll/ + Internet (Anti-Duplikat)</option>
                 </select>
               </div>
               <div class="field">
@@ -556,6 +575,6 @@
   </nav>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script type="module" src="/js/app.js?v=5.4.2"></script>
+  <script type="module" src="/js/app.js?v=5.5.0"></script>
 </body>
 </html>
