@@ -98,8 +98,9 @@ export function drawSubtitleOnCanvas(ctx, width, height, cues, currentTime, opti
   if (!activeCue) return;
 
   const isVertical = height > width;
-  const baseFontSize = Math.round((isVertical ? width * 0.064 : height * 0.062) * (options.fontScale || 1));
-  const yPos = isVertical ? height * (options.verticalPosition || 0.72) : height * (options.verticalPosition || 0.84);
+  const baseFontSize = Math.round((isVertical ? width * 0.068 : height * 0.062) * (options.fontScale || 1));
+  // Safe-zone YouTube Shorts / TikTok / Reels: 67-69% dari atas agar tidak tertutup judul bawah & tombol kanan
+  const yPos = isVertical ? height * Math.min(0.69, options.verticalPosition || 0.67) : height * (options.verticalPosition || 0.84);
   const highlightColor = options.highlightColor || '#facc15';
 
   ctx.save();
@@ -120,7 +121,7 @@ export function drawSubtitleOnCanvas(ctx, width, height, cues, currentTime, opti
   }));
 
   const totalLineWidth = displayWords.reduce((sum, w) => sum + w.width, 0) + spaceWidth * Math.max(0, displayWords.length - 1);
-  const maxWidth = width * 0.88;
+  const maxWidth = isVertical ? width * 0.76 : width * 0.88;
   const scaleFactor = totalLineWidth > maxWidth ? maxWidth / totalLineWidth : 1;
 
   ctx.translate(width / 2, yPos);

@@ -33,67 +33,136 @@ export const UPLOAD_STAGES = [
   { id: 'draft', label: '📝 Draft / Persiapan' },
 ];
 
-// Exact UTC hours mapped to Tier-1 Golden Prime Times + WIB labels
+// v5.5: Golden Prime Times defined in the TARGET AUDIENCE'S OWN LOCAL CLOCK (IANA time zone),
+// so Daylight Saving Time (EST<->EDT, GMT<->BST, CET<->CEST, AEST<->AEDT) is handled automatically.
+// Strategy: publish 2–5 hours BEFORE the local evening viewing peak (19:00–22:00) so YouTube has time
+// to process HD, index and test the video before the audience arrives.
 export const GOLDEN_SLOTS_CONFIG = {
-  US: [
-    { utcHour: 13, utcMin: 0, label: '20:00 WIB (09:00 EST US Morning Peak)' },
-    { utcHour: 17, utcMin: 0, label: '00:00 WIB (13:00 EST US Lunch Peak)' },
-    { utcHour: 21, utcMin: 0, label: '04:00 WIB (17:00 EST US Evening Peak)' },
-  ],
-  GB: [
-    { utcHour: 14, utcMin: 0, label: '21:00 WIB (14:00 GMT UK Afternoon)' },
-    { utcHour: 18, utcMin: 0, label: '01:00 WIB (18:00 GMT UK Evening Peak)' },
-  ],
-  AU: [
-    { utcHour: 7, utcMin: 0, label: '14:00 WIB (17:00 AEST AU Evening)' },
-    { utcHour: 10, utcMin: 0, label: '17:00 WIB (20:00 AEST AU Prime)' },
-  ],
-  CA: [
-    { utcHour: 14, utcMin: 0, label: '21:00 WIB (10:00 EST Canada Peak)' },
-    { utcHour: 20, utcMin: 0, label: '03:00 WIB (16:00 EST Canada Prime)' },
-  ],
-  DE: [
-    { utcHour: 15, utcMin: 0, label: '22:00 WIB (16:00 CET Germany Peak)' },
-    { utcHour: 17, utcMin: 30, label: '00:30 WIB (18:30 CET Germany Prime)' },
-  ],
-  GLOBAL: [
-    { utcHour: 14, utcMin: 0, label: '21:00 WIB (EU + US Prime Overlap)' },
-    { utcHour: 18, utcMin: 0, label: '01:00 WIB (US + Global Peak)' },
-  ],
+  US: { tz: 'America/New_York', abbrLocale: 'en-US', slots: [
+    { h: 12, m: 0, tag: 'US Lunch Break' },
+    { h: 15, m: 0, tag: 'US Pre-Evening Peak' },
+    { h: 18, m: 0, tag: 'US Evening Prime' },
+  ] },
+  CA: { tz: 'America/Toronto', abbrLocale: 'en-US', slots: [
+    { h: 12, m: 0, tag: 'Canada Lunch Break' },
+    { h: 15, m: 0, tag: 'Canada Pre-Evening Peak' },
+    { h: 18, m: 0, tag: 'Canada Evening Prime' },
+  ] },
+  GB: { tz: 'Europe/London', abbrLocale: 'en-GB', slots: [
+    { h: 12, m: 0, tag: 'UK Lunch Break' },
+    { h: 15, m: 0, tag: 'UK Pre-Evening Peak' },
+    { h: 17, m: 0, tag: 'UK Evening Prime' },
+  ] },
+  AU: { tz: 'Australia/Sydney', abbrLocale: 'en-AU', slots: [
+    { h: 12, m: 0, tag: 'AU Lunch Break' },
+    { h: 15, m: 0, tag: 'AU Pre-Evening Peak' },
+    { h: 17, m: 0, tag: 'AU Evening Prime' },
+  ] },
+  DE: { tz: 'Europe/Berlin', abbrLocale: 'en-GB', slots: [
+    { h: 12, m: 0, tag: 'Germany Lunch Break' },
+    { h: 15, m: 0, tag: 'Germany Pre-Evening Peak' },
+    { h: 17, m: 0, tag: 'Germany Evening Prime' },
+  ] },
+  GLOBAL: { tz: 'America/New_York', abbrLocale: 'en-US', slots: [
+    { h: 10, m: 0, tag: 'US Morning + UK Afternoon Overlap' },
+    { h: 13, m: 0, tag: 'US Lunch + UK Evening Overlap' },
+  ] },
 };
 
+function getZoneParts(date, tz) {
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const p = Object.fromEntries(dtf.formatToParts(date).map(x => [x.type, x.value]));
+  return { y: +p.year, mo: +p.month, d: +p.day, h: (+p.hour) % 24, mi: +p.minute, s: +p.second };
+}
+
+function getTzOffsetMinutes(date, tz) {
+  const p = getZoneParts(date, tz);
+  const asUtc = Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s);
+  return Math.round((asUtc - date.getTime()) / 60000);
+}
+
+// Convert a wall-clock time in an IANA zone into an exact UTC epoch (DST-safe)
+function zonedWallTimeToUtcMs(y, mo, d, h, mi, tz) {
+  const guess = Date.UTC(y, mo - 1, d, h, mi, 0, 0);
+  const off1 = getTzOffsetMinutes(new Date(guess), tz);
+  let ms = guess - off1 * 60000;
+  const off2 = getTzOffsetMinutes(new Date(ms), tz);
+  if (off2 !== off1) ms = guess - off2 * 60000;
+  return ms;
+}
+
+function getZoneAbbr(date, tz, locale = 'en-US') {
+  try {
+    const part = new Intl.DateTimeFormat(locale, { timeZone: tz, timeZoneName: 'short' })
+      .formatToParts(date).find(p => p.type === 'timeZoneName');
+    return part?.value || tz;
+  } catch {
+    return tz;
+  }
+}
+
+const pad2 = n => String(n).padStart(2, '0');
+
+function buildSlotLabel(utcMs, cfg, slot) {
+  const wib = new Date(utcMs + 7 * 3600 * 1000);
+  const wibHm = `${pad2(wib.getUTCHours())}:${pad2(wib.getUTCMinutes())}`;
+  const abbr = getZoneAbbr(new Date(utcMs), cfg.tz, cfg.abbrLocale);
+  return `${wibHm} WIB (${pad2(slot.h)}:${pad2(slot.m)} ${abbr} ${slot.tag})`;
+}
+
+// Only slots that are REALLY taken on YouTube (or reserved in the last 3 hours) block a golden time.
+// Old rendered-but-never-uploaded test items no longer push the schedule days into the future.
+function collectOccupiedSlotIsos(existingItems = [], excludeId = null) {
+  const now = Date.now();
+  const out = new Set();
+  for (const x of existingItems || []) {
+    if (!x?.publishAtIso || x.id === excludeId) continue;
+    const t = new Date(x.publishAtIso).getTime();
+    if (!(t > now)) continue;
+    const reallyScheduled = x.stage === 'scheduled_on_youtube' || x.stage === 'uploading' || x.stage === 'published';
+    const freshReservation = x.stage === 'ready_to_upload' && x.createdAt && (now - new Date(x.createdAt).getTime()) < 3 * 3600 * 1000;
+    if (reallyScheduled || freshReservation || x.manualSlot) out.add(new Date(t).toISOString());
+  }
+  return out;
+}
+
+// Today's golden slot labels per market (used by dropdowns)
+export function getGoldenSlotLabels(marketCode = 'US', refDate = new Date()) {
+  const cfg = GOLDEN_SLOTS_CONFIG[marketCode] || GOLDEN_SLOTS_CONFIG.US;
+  const local = getZoneParts(refDate, cfg.tz);
+  return cfg.slots.map(slot => buildSlotLabel(zonedWallTimeToUtcMs(local.y, local.mo, local.d, slot.h, slot.m, cfg.tz), cfg, slot));
+}
+
 export const PRIME_SLOTS_WIB = Object.fromEntries(
-  Object.entries(GOLDEN_SLOTS_CONFIG).map(([k, arr]) => [k, arr.map(x => x.label)])
+  Object.keys(GOLDEN_SLOTS_CONFIG).map(k => [k, getGoldenSlotLabels(k)])
 );
 
-// Compute the exact next real Golden Prime Time slot (>= +2 hours from now, avoiding collisions!)
-export function computeNextGoldenPrimeSlot(marketCode = 'US', existingItems = [], minOffsetHours = 2) {
-  const slots = GOLDEN_SLOTS_CONFIG[marketCode] || GOLDEN_SLOTS_CONFIG.US;
-  const usedIsos = new Set((existingItems || []).map(x => x.publishAtIso).filter(Boolean));
+// Compute the exact next real Golden Prime Time slot in the target market's local clock
+// (>= +minOffsetHours from now, avoiding collisions with videos ALREADY scheduled on YouTube)
+export function computeNextGoldenPrimeSlot(marketCode = 'US', existingItems = [], minOffsetHours = 2, excludeId = null) {
+  const cfg = GOLDEN_SLOTS_CONFIG[marketCode] || GOLDEN_SLOTS_CONFIG.US;
+  const usedIsos = collectOccupiedSlotIsos(existingItems, excludeId);
   const minTimeMs = Date.now() + minOffsetHours * 3600 * 1000;
 
   for (let dayOffset = 0; dayOffset <= 30; dayOffset++) {
-    const ref = new Date(Date.now() + dayOffset * 86400 * 1000);
-    for (const slot of slots) {
-      const candidate = new Date(Date.UTC(
-        ref.getUTCFullYear(),
-        ref.getUTCMonth(),
-        ref.getUTCDate(),
-        slot.utcHour,
-        slot.utcMin,
-        0,
-        0
-      ));
-      const iso = candidate.toISOString();
-      if (candidate.getTime() >= minTimeMs && !usedIsos.has(iso)) {
-        // Compute WIB calendar date (UTC+7)
-        const wibDate = new Date(candidate.getTime() + 7 * 3600 * 1000);
+    const local = getZoneParts(new Date(Date.now() + dayOffset * 86400 * 1000), cfg.tz);
+    for (const slot of cfg.slots) {
+      const utcMs = zonedWallTimeToUtcMs(local.y, local.mo, local.d, slot.h, slot.m, cfg.tz);
+      const iso = new Date(utcMs).toISOString();
+      if (utcMs >= minTimeMs && !usedIsos.has(iso)) {
+        const wibDate = new Date(utcMs + 7 * 3600 * 1000);
         const dateStr = wibDate.toISOString().slice(0, 10);
+        const label = buildSlotLabel(utcMs, cfg, slot);
         return {
           publishAtIso: iso,
           dateStr,
-          timeWib: slot.label,
-          displayLabel: `${dateStr} • ${slot.label}`,
+          timeWib: label,
+          localDate: `${local.y}-${pad2(local.mo)}-${pad2(local.d)}`,
+          displayLabel: `${dateStr} • ${label}`,
         };
       }
     }
@@ -103,26 +172,22 @@ export function computeNextGoldenPrimeSlot(marketCode = 'US', existingItems = []
   return {
     publishAtIso: fallback.toISOString(),
     dateStr: fallback.toISOString().slice(0, 10),
-    timeWib: slots[0].label,
-    displayLabel: `${fallback.toISOString().slice(0, 10)} • ${slots[0].label}`,
+    timeWib: getGoldenSlotLabels(marketCode)[0],
+    displayLabel: `${fallback.toISOString().slice(0, 10)} • ${getGoldenSlotLabels(marketCode)[0]}`,
   };
 }
 
-// Convert user-picked Date (WIB) + Golden Slot label into exact YouTube ISO-8601 UTC string
+// Convert user-picked Date (WIB) + Golden Slot label ("HH:MM WIB (...)") into exact YouTube ISO-8601 UTC string
 export function buildIsoFromDateAndSlot(dateStr, marketCode, slotLabel) {
-  const slots = GOLDEN_SLOTS_CONFIG[marketCode] || GOLDEN_SLOTS_CONFIG.US;
-  const matched = slots.find(s => s.label === slotLabel) || slots[0];
   const [y, m, d] = (dateStr || new Date(Date.now() + 86400000).toISOString().slice(0, 10)).split('-').map(Number);
-  // Extract WIB hour from label (e.g. "20:00 WIB")
-  const hm = slotLabel.match(/^(\d{2}):(\d{2})/);
+  const hm = String(slotLabel || '').match(/^(\d{2}):(\d{2})/);
   if (hm) {
-    const wibH = Number(hm[1]);
-    const wibM = Number(hm[2]);
-    // Subtract 7 hours to convert WIB -> UTC
-    const utcMs = Date.UTC(y, m - 1, d, wibH - 7, wibM, 0, 0);
-    return new Date(utcMs).toISOString();
+    // WIB is fixed UTC+7 (no DST) -> exact conversion
+    return new Date(Date.UTC(y, m - 1, d, Number(hm[1]) - 7, Number(hm[2]), 0, 0)).toISOString();
   }
-  return new Date(Date.UTC(y, m - 1, d, matched.utcHour, matched.utcMin, 0, 0)).toISOString();
+  const cfg = GOLDEN_SLOTS_CONFIG[marketCode] || GOLDEN_SLOTS_CONFIG.US;
+  const slot = cfg.slots[0];
+  return new Date(zonedWallTimeToUtcMs(y, m, d, slot.h, slot.m, cfg.tz)).toISOString();
 }
 
 export function loadScheduleQueue() {
@@ -171,6 +236,8 @@ export function addUploadReadyBundleToQueue(project, bundleInfo = {}) {
       ? `${project.seo?.shortsCaption || ''}\n\n${project.seo?.description || ''}`
       : (project.seo?.description || ''),
     tags: Array.isArray(project.seo?.tags) ? project.seo.tags : [],
+    pinnedComment: project.seo?.pinnedComment || '',
+    viralScore: project.algorithmAudit?.overall || 0,
     market,
     language: project.language || 'en',
     platform: bundleInfo.platform || (isShort ? 'YouTube Shorts (9:16)' : 'YouTube Long-Form (16:9)'),
@@ -182,6 +249,7 @@ export function addUploadReadyBundleToQueue(project, bundleInfo = {}) {
     dateStr: golden.dateStr,
     timeWib: golden.timeWib,
     publishAtIso: golden.publishAtIso,
+    manualSlot: !!bundleInfo.manualSlot,
     stage: bundleInfo.stage || 'ready_to_upload',
     youtubeVideoId: '',
     youtubeStudioUrl: '',
@@ -199,6 +267,7 @@ export function addProjectToSchedule(project, { dateStr, timeWib, platform, stag
     dateStr,
     timeWib,
     publishAtIso,
+    manualSlot: true,
     platform,
     stage: stage || 'ready_to_upload',
     folder,

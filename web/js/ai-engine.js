@@ -1,6 +1,6 @@
 // Unified AI Intelligence, Real Stock Video B-Roll Fetcher, Competitor Analyzer & Multi-Language Translator
 
-import { HIGH_RPM_NICHES, TARGET_MARKETS } from './niches.js';
+import { HIGH_RPM_NICHES, TARGET_MARKETS, analyzeAlgorithmScore, auditMonetizationCompliance, sanitizeProjectForMonetization } from './niches.js';
 import { DUBBING_LANGUAGES } from './audio-engine.js';
 
 // Hosts verified to send Access-Control-Allow-Origin: * directly to browsers (fast multi-threaded HTTP/2, never blocked by local single-thread bridge!)
@@ -14,6 +14,7 @@ const DIRECT_CORS_HOSTS = new Set([
   'images-assets.nasa.gov',
   'image.pollinations.ai',
   'api.mymemory.translated.net',
+  'archive.org',
 ]);
 
 export async function proxyFetch(url, options = {}) {
@@ -69,14 +70,261 @@ export async function proxyFetch(url, options = {}) {
   }
 }
 
+// Channel Feedback Loop: Tarik 5 judul video terlaris dari channel sendiri
+export async function fetchTopChannelWinners(accessToken) {
+  if (!accessToken) return [];
+  try {
+    const res = await fetch(
+      'https://www.googleapis.com/youtube/v3/search?part=snippet&forMine=true&type=video&order=viewCount&maxResults=5',
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.items || []).map(item => item?.snippet?.title).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function fetchJsonpSuggest(query, gl = 'US', hl = 'en', ds = 'yt') {
+  return new Promise(resolve => {
+    const cbName = `_apexSug_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const script = document.createElement('script');
+    const timer = setTimeout(() => {
+      delete window[cbName];
+      script.remove();
+      resolve([]);
+    }, 4500);
+    window[cbName] = data => {
+      clearTimeout(timer);
+      delete window[cbName];
+      script.remove();
+      resolve(Array.isArray(data?.[1]) ? data[1] : []);
+    };
+    script.src = `https://suggestqueries.google.com/complete/search?client=youtube&ds=${ds}&hl=${encodeURIComponent(hl)}&gl=${encodeURIComponent(gl)}&q=${encodeURIComponent(query)}&callback=${cbName}`;
+    script.onerror = () => {
+      clearTimeout(timer);
+      delete window[cbName];
+      script.remove();
+      resolve([]);
+    };
+    document.head.appendChild(script);
+  });
+}
+
 export async function fetchOverseasTrends(keyword, marketCode = 'US') {
   const market = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
   const gl = market.code === 'GLOBAL' ? 'US' : market.code;
   const hl = market.lang || 'en';
-  const res = await fetch(`/api/trends?q=${encodeURIComponent(keyword)}&gl=${encodeURIComponent(gl)}&hl=${encodeURIComponent(hl)}`);
-  if (!res.ok) throw new Error('Failed to fetch live trends');
-  return await res.json();
+  try {
+    const res = await fetch(`/api/trends?q=${encodeURIComponent(keyword)}&gl=${encodeURIComponent(gl)}&hl=${encodeURIComponent(hl)}`);
+    if (res.ok) return await res.json();
+  } catch {}
+  // Direct Browser JSONP Fallback (jalan di HP meski tanpa server backend)
+  const [ytBase, ytHow, ytWhy] = await Promise.all([
+    fetchJsonpSuggest(keyword, gl, hl, 'yt'),
+    fetchJsonpSuggest(`how to ${keyword}`, gl, hl, 'yt'),
+    fetchJsonpSuggest(`why ${keyword}`, gl, hl, 'yt'),
+  ]);
+  const all = Array.from(new Set([...ytBase, ...ytHow, ...ytWhy]));
+  return { query: keyword, market: gl, language: hl, youtube: ytBase, howTo: ytHow, curiosity: ytWhy, vsCompare: [], web: [], breakingNews: [], breakoutTrends: [], all };
 }
+
+// =========================================================================
+// NEXT-GEN TREND OPPORTUNITY RADAR & VIRAL ANGLE SYNTHESIZER (v5.4)
+// =========================================================================
+const HIGH_RPM_INTENT_WORDS = [
+  'ai', 'openai', 'google', 'nvidia', 'tech', 'software', 'agent', 'money', 'salary',
+  'stock', 'invest', 'economy', 'recession', 'inflation', 'crypto', 'business', 'startup',
+  'billion', 'million', 'career', 'job', 'psychology', 'brain', 'sleep', 'health', 'habit',
+  'longevity', 'science', 'space', 'nasa', 'future', 'automation', 'wealth', 'bank', 'tax',
+  'apple', 'tesla', 'microsoft', 'amazon', 'meta', 'secret', 'rule', 'mistake', 'strategy'
+];
+
+export function scoreTrendOpportunities(trendData, nicheId, usedTopics = []) {
+  const niche = HIGH_RPM_NICHES.find(n => n.id === nicheId) || HIGH_RPM_NICHES[0];
+  const nicheTokens = new Set(
+    `${niche.name} ${niche.sampleTopics.join(' ')}`.toLowerCase().match(/[a-z0-9]{3,}/g) || []
+  );
+  const usedSet = new Set((usedTopics || []).map(x => String(x || '').trim().toLowerCase()));
+  const seen = new Set();
+  const ranked = [];
+
+  const pushCandidate = (rawTitle, sourceType, badge, baseScore, meta = {}) => {
+    const title = String(rawTitle || '').replace(/\s+/g, ' ').trim();
+    if (title.length < 10 || title.length > 110) return;
+    const key = title.toLowerCase();
+    if (seen.has(key) || usedSet.has(key)) return;
+    seen.add(key);
+
+    const words = key.match(/[a-z0-9]{2,}/g) || [];
+    let score = baseScore;
+    let nicheHits = 0;
+    let rpmHits = 0;
+    for (const w of words) {
+      if (nicheTokens.has(w)) nicheHits++;
+      if (HIGH_RPM_INTENT_WORDS.includes(w)) rpmHits++;
+    }
+    score += Math.min(22, nicheHits * 7);
+    score += Math.min(18, rpmHits * 5);
+    if (/\b(why|how|vs|truth|quietly|new|2026|2027|secret|mistake|changed|future)\b/i.test(title)) score += 10;
+    if (/\d+/.test(title)) score += 6;
+    if (title.length >= 24 && title.length <= 78) score += 6;
+    // Penalize low-RPM pure sports/celebrity gossip unless it overlaps niche
+    if (nicheHits === 0 && /\b(nfl|nba|mlb|score|game\s+\d|playoffs|weather|horoscope|celebrity|dating)\b/i.test(title)) {
+      score -= 28;
+    }
+
+    ranked.push({
+      topic: title,
+      sourceType,
+      badge,
+      score: Math.max(25, Math.min(99, Math.round(score))),
+      nicheId: niche.id,
+      isNews: sourceType === 'news' || sourceType === 'breakout',
+      ...meta,
+    });
+  };
+
+  for (const b of (trendData?.breakoutTrends || [])) {
+    const label = b.newsTitle && b.newsTitle.length >= 18 ? b.newsTitle : b.title;
+    pushCandidate(label, 'breakout', `🚀 Breakout (${b.traffic || 'Rising'})`, 62, {
+      rawKeyword: b.title,
+      sourceName: 'Google Trends Breakout',
+    });
+  }
+
+  for (const n of (trendData?.breakingNews || [])) {
+    pushCandidate(n.title, 'news', `📰 ${n.source || 'Breaking News'}`, 60, {
+      summary: n.summary || '',
+      sourceName: n.source || 'US Breaking News',
+    });
+  }
+
+  for (const vs of (trendData?.vsCompare || [])) {
+    pushCandidate(vs.replace(/\b\w/g, c => c.toUpperCase()), 'search', '⚔️ Trend VS', 56, {
+      sourceName: 'YouTube Search VS',
+    });
+  }
+
+  for (const s of (trendData?.all || [])) {
+    pushCandidate(s.replace(/\b\w/g, c => c.toUpperCase()), 'search', '🔥 YouTube Trend', 52, {
+      sourceName: 'YouTube Live Suggest',
+    });
+  }
+
+  return ranked.sort((a, b) => b.score - a.score);
+}
+
+export async function transformTrendIntoViralAngle(rawTrend, nicheId, marketCode, newsContext, settings) {
+  const niche = HIGH_RPM_NICHES.find(n => n.id === nicheId) || HIGH_RPM_NICHES[0];
+  const market = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
+  const cleanTrend = String(rawTrend || '').trim();
+  if (!cleanTrend) return { viralTopic: cleanTrend, angleReason: '' };
+
+  try {
+    const aiAngle = await callLLM(
+      settings,
+      `You are a viral YouTube packaging strategist for ${market.name} (${niche.name}).
+Transform a raw breaking news headline or search trend into ONE irresistible, 100% YouTube Policy-Safe & AdSense Green-Icon video angle that attracts curious global viewers.
+RULES:
+- NEVER copy dry newspaper headlines verbatim; reframe around human impact, hidden mechanism, or counter-intuitive insight.
+- ZERO clickbait lies ("watch before deleted", "banned"), ZERO medical/financial scam claims, ZERO violence triggers.
+- Keep title 42-64 characters, crisp conversational US English.`,
+      `Raw Trend: "${cleanTrend}"
+Related Headlines: ${(newsContext || []).slice(0, 4).map(n => n.title).join(' | ') || 'None'}
+Return JSON: { "viralTopic": "Punchy high-CTR policy-safe English video topic (42-64 chars)", "hookConcept": "1 sentence explaining the curiosity gap for the first 3 seconds", "whyItAttractsViewers": "Short Indonesian summary (1 sentence) why this angle wins clicks" }`
+    );
+    if (aiAngle?.viralTopic && aiAngle.viralTopic.length >= 16) {
+      return {
+        viralTopic: aiAngle.viralTopic.trim(),
+        hookConcept: aiAngle.hookConcept || '',
+        angleReason: aiAngle.whyItAttractsViewers || '',
+      };
+    }
+  } catch {}
+
+  return { viralTopic: cleanTrend, hookConcept: '', angleReason: '' };
+}
+
+// AI-Powered Policy & Retention Doctor (Naturally rewrites policy triggers, AI clichés, & weak hooks!)
+export async function aiPolishNarrativeForPolicyAndRetention(project, settings) {
+  const algAudit = analyzeAlgorithmScore(project);
+  const compAudit = auditMonetizationCompliance(project);
+  const issues = [
+    ...(compAudit.flaggedWords || []).map(f => `Policy risk "${f.word}" (${f.risk}) -> use safe framing like "${f.fix}"`),
+    ...(compAudit.flaggedCliches || []).map(c => `Robotic AI cliché "${c.phrase}" -> replace with sharp human documentary phrasing`),
+  ];
+  if (algAudit.hookScore < 80) issues.push('Scene 1 Hook is too soft — open with an immediate concrete number, paradox, or visual curiosity gap in the first 3 seconds.');
+  if (algAudit.retentionScore < 78) issues.push('Mid-video needs an open-loop transition ("but here is the quiet twist...") to prevent viewer drop-off.');
+
+  let aiPolished = false;
+  if (issues.length > 0 && settings?.aiApiKey?.trim() && settings?.aiProvider !== 'local') {
+    try {
+      const payload = {
+        selectedTitle: project.seo?.selectedTitle || project.topic,
+        pinnedComment: project.seo?.pinnedComment || '',
+        scenes: (project.scenes || []).map((s, idx) => ({
+          idx,
+          headline: s.headline,
+          narration: s.narration,
+        })),
+      };
+      const fixed = await callLLM(
+        settings,
+        `You are YouTube's top Policy Compliance Editor & Retention Script Doctor (2026 YPP Authentic Content & AdSense Green-Icon standard).
+Polish the title, pinnedComment, and scene narrations so they:
+1. Are 100% Advertiser-Friendly (ZERO violence/self-harm/scam/guaranteed-money/medical-miracle/clickbait triggers).
+2. Contain ZERO generic AI clichés ("In today's fast-paced world", "Let's dive in", "Delve into", "Game-changer", "In this video we will").
+3. Have a magnetic 0-3 second Hook in Scene 0, an escalating open-loop bridge in mid-scenes, and clean natural spoken English (NO markdown *, #, or [brackets]).
+Keep the EXACT same scene count and array order.`,
+        `Issues detected:\n- ${issues.join('\n- ')}\n\nCurrent script JSON:\n${JSON.stringify(payload)}\n\nReturn JSON with exact keys: { "selectedTitle": "string", "pinnedComment": "string", "scenes": [{ "idx": 0, "headline": "2-4 WORDS CAPS", "narration": "clean spoken English" }] }`
+      );
+
+      if (fixed && Array.isArray(fixed.scenes) && fixed.scenes.length === (project.scenes || []).length) {
+        if (fixed.selectedTitle) {
+          project.seo = project.seo || {};
+          project.seo.selectedTitle = fixed.selectedTitle.slice(0, 95);
+          if (Array.isArray(project.seo.titles) && project.seo.titles[0]) {
+            project.seo.titles[0].text = project.seo.selectedTitle;
+          }
+        }
+        if (fixed.pinnedComment) {
+          project.seo = project.seo || {};
+          project.seo.pinnedComment = fixed.pinnedComment;
+        }
+        fixed.scenes.forEach((fs, idx) => {
+          if (!project.scenes[idx]) return;
+          if (fs.narration) {
+            const cleanNar = String(fs.narration).replace(/[\*#_`]+/g, '').replace(/\[.*?\]/g, '').trim();
+            project.scenes[idx].narration = cleanNar;
+            const w = cleanNar.split(/\s+/).filter(Boolean).length;
+            if (!project.scenes[idx].audioDuration) {
+              project.scenes[idx].duration = Math.max(3.5, Math.round((w / 2.6) * 10) / 10);
+            }
+          }
+          if (fs.headline) project.scenes[idx].headline = String(fs.headline).toUpperCase();
+        });
+        aiPolished = true;
+      }
+    } catch (e) {
+      console.warn('AI Policy Doctor fallback to deterministic sanitizer:', e);
+    }
+  }
+
+  // Always run deterministic safety guarantee afterwards
+  const det = sanitizeProjectForMonetization(project);
+  const finalAlg = analyzeAlgorithmScore(project);
+  finalAlg.autoRefined = aiPolished || det.fixesCount > 0;
+  const finalComp = auditMonetizationCompliance(project);
+  return {
+    aiPolished,
+    deterministicFixes: det.fixesCount,
+    algorithmAudit: finalAlg,
+    complianceAudit: finalComp,
+  };
+}
+
 
 function extractJsonFromText(text) {
   const trimmed = (text || '').trim();
@@ -98,11 +346,12 @@ async function callLLM(settings, systemPrompt, userPrompt) {
 
   if (provider === 'gemini') {
     const requested = (settings.aiModel || '').trim();
+    const isLegacyOrExperimental = !requested || requested.includes('3.5') || requested.includes('3.0');
     const candidateModels = Array.from(new Set([
-      requested && requested !== 'gemini-2.5-flash' ? requested : 'gemini-3.5-flash-lite',
-      'gemini-3.5-flash-lite',
-      'gemini-3.0-flash',
+      isLegacyOrExperimental ? 'gemini-2.5-flash' : requested,
+      'gemini-2.5-flash',
       'gemini-2.5-flash-lite',
+      'gemini-2.0-flash',
     ]));
 
     let lastErr = '';
@@ -288,8 +537,22 @@ function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCou
     `#${cleanTopic.replace(/[^a-zA-Z0-9]/g, '').slice(0, 22)} #${niche.id.replace(/-/g, '')} #YouTubeGrowth #Monetization`,
   ].join('\n');
 
+  const localSeo = {
+      titles,
+      selectedTitle: titles[0].text,
+      description,
+      tags,
+      hashtags: [`#${cleanTopic.replace(/[^a-zA-Z0-9]/g, '').slice(0, 20)}`, '#HighRPM', '#Shorts', '#ViralBreakdown'],
+      pinnedComment: `Which part of "${cleanTopic}" surprised you the most? Drop a comment below — I reply to the first 50 comments! 👇`,
+      shortsCaption: `Most people completely miss this about ${cleanTopic} 🤯 Save this before it's gone! #shorts #viral`,
+      thumbnailHeadline: cleanTopic.split(' ').slice(0, 4).join(' ').toUpperCase(),
+      thumbnailSubtext: '95% MISS THIS',
+      thumbnailBadge: 'EXPOSED',
+  };
+
   return {
     source: 'APEX Smart Local Algorithm Engine',
+    algorithmAudit: analyzeAlgorithmScore({ topic: cleanTopic, scenes, seo: localSeo }),
     strategy: {
       targetAudience: `${market.name} — High-intent English viewers aged 20-45`,
       hookPsychology: niche.hookFormula,
@@ -313,7 +576,7 @@ function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCou
 }
 
 export async function generateFullContentBlueprint(params, settings) {
-  const { topic, nicheId, marketCode, format, sceneCount, tone, newsContext = [] } = params;
+  const { topic, nicheId, marketCode, format, sceneCount, tone, newsContext = [], topWinners = [] } = params;
   const niche = HIGH_RPM_NICHES.find(n => n.id === nicheId) || HIGH_RPM_NICHES[0];
   const market = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
   const count = Math.max(4, Math.min(18, Number(sceneCount) || 6));
@@ -330,14 +593,17 @@ export async function generateFullContentBlueprint(params, settings) {
   const liveNewsBlock = liveNewsLines
     ? `\n- LIVE BREAKING NEWS & CURRENT DEVELOPMENTS (TODAY/THIS WEEK — Real-Time US News):\n${liveNewsLines}\n  INSTRUCTION: Weave 1–2 concrete, factual developments, numbers, or company names from these LIVE headlines naturally into your Hook and Proof scenes so viewers feel this video is razor-sharp, up-to-the-minute, and trustworthy.`
     : '';
+  const winnersBlock = Array.isArray(topWinners) && topWinners.length > 0
+    ? `\n- PROVEN CHANNEL WINNERS (Highest views on this channel — emulate their curiosity & pacing): ${topWinners.join(' | ')}`
+    : '';
 
   const systemPrompt = `You are APEX, an elite international YouTube documentary director, retention scriptwriter, and monetization strategist targeting Tier-1 English-speaking audiences (${market.name}, high RPM).
 Your scripts MUST read like a top 0.1% Netflix/YouTube creator (MagnatesMedia, Johnny Harris, ColdFusion, Ali Abdaal): natural spoken rhythm, concrete real-world facts/numbers/stories, zero robotic phrasing, zero policy risk.
-CRITICAL ANTI-REPETITION & VISUAL-DIRECTION RULES:
-1. NEVER reuse generic AI clichés ("Stop scrolling right now", "The Hidden Shift", "Why 95% Miss This", "In this video we will...").
-2. Build a real narrative arc: Hook (concrete shock/question) -> Escalating Discovery -> Specific Proof/Example -> Surprising Twist -> Punchy Memorable Takeaway.
-3. Alternate cinematic camera shot types across scenes (Scene 1: dramatic close-up; Scene 2: wide establishing shot; Scene 3: over-the-shoulder action; Scene 4: candid human interaction; Scene 5: atmospheric wide/aerial; Scene 6: warm direct portrait) so the edited video feels alive and film-directed.
-4. Every scene's visualPrompt MUST visually depict the EXACT concrete subject, emotion, or real-world situation mentioned in that scene's narration!
+CRITICAL 2026 YOUTUBE POLICY, RETENTION & VISUAL-DIRECTION RULES:
+1. 100% ADSENSE GREEN-ICON & YPP AUTHENTIC CONTENT SAFE: ZERO violence/self-harm triggers, ZERO "guaranteed money / get rich quick / cure disease / banned by government" claims, and ZERO robotic AI clichés ("In today's fast-paced world", "Let's dive in", "Delve into", "Game-changer", "In this video we will", "Stop scrolling right now"). Frame all finance/health/tech insights as original educational analysis.
+2. HIGH-RETENTION NARRATIVE ARC: Scene 1 (0–3s immediate paradox, concrete stat, or urgent question — zero intro greeting) -> Scene 2–3 (Escalating Proof + mid-video open-loop bridge like "but here is the quiet twist...") -> Scene 4–5 (Concrete Example & Mechanism) -> Final Scene (Memorable insight + debate-sparking question).
+3. CINEMATIC VISUAL MATCHING: For EVERY scene, provide 3 concrete English video-search queries in "stockQueries" (1st: exact visible action, 2nd: broader real-life situation, 3rd: cinematic environment) so our Internet Video Hunter finds real HD moving footage that visually matches the spoken words!
+4. CLEAN SPOKEN TEXT ONLY: Narration must contain ONLY clean spoken words (no **bold**, no #hashtags, no [music] cues).
 5. NEVER include fake placeholder URLs like [Insert Link] or duplicate timestamps in descriptions.`;
 
   const userPrompt = `Create a 100% fresh, original production blueprint (Creative Seed #${uniqueSeed}):
@@ -347,7 +613,7 @@ CRITICAL ANTI-REPETITION & VISUAL-DIRECTION RULES:
 - Target Market: ${market.name} (Write ALL script narration, titles, subtitles, descriptions in natural, punchy conversational international English!)
 - Format: ${format === '9:16' ? 'Vertical Short-Form (Shorts/TikTok/Reels, punchy 35-55s)' : (isMidRollDeep ? 'Deep AdSense Mid-Roll Documentary (16:9 Long-Form + Shorts highlights)' : 'Horizontal YouTube Long-form + auto-repurposable Shorts highlights')}
 - Tone: ${tone || 'Cinematic natural documentary storytelling'}
-- Exact Number of Scenes: ${count}${liveNewsBlock}
+- Exact Number of Scenes: ${count}${liveNewsBlock}${winnersBlock}
 
 Return strictly valid JSON with this exact shape:
 {
@@ -363,7 +629,9 @@ Return strictly valid JSON with this exact shape:
       "headline": "SHORT 2-4 WORD ON-SCREEN TEXT",
       "narration": "${wordRule}",
       "visualPrompt": "Photorealistic 35mm Netflix documentary shot featuring REAL PEOPLE in authentic action/emotion (e.g. entrepreneur, crowd, creator, reaction, real life environment — AVOID empty abstract backgrounds), natural lighting, no text",
-      "stockKeyword": "2-3 concrete English keywords showing real people or real-life action for HD stock video search (e.g. 'person working laptop', 'people walking city', 'founder talking office')",
+      "stockKeyword": "2-3 concrete English words for primary HD video search (e.g. 'person working laptop')",
+      "stockQueries": ["specific concrete action 2-3 words", "broader real-life scene 2-3 words", "cinematic environment 2 words"],
+      "visualMood": "dramatic | focused | energetic | calm | futuristic | inspiring",
       "motion": "zoom-in | zoom-out | pan-left | pan-right",
       "includeInShorts": true
     }
@@ -391,7 +659,7 @@ Return strictly valid JSON with this exact shape:
     if (aiResult && Array.isArray(aiResult.scenes) && aiResult.scenes.length > 0) {
       const palette = niche.palette;
       const normalizedScenes = aiResult.scenes.map((s, idx) => {
-        const nar = (s.narration || '').trim();
+        const nar = (s.narration || '').replace(/[\*#_`]+/g, '').replace(/\[.*?\]/g, '').trim();
         const words = nar.split(/\s+/).filter(Boolean).length;
         return {
           id: `scene_${Date.now()}_${idx + 1}`,
@@ -399,7 +667,11 @@ Return strictly valid JSON with this exact shape:
           headline: (s.headline || 'KEY INSIGHT').toUpperCase(),
           narration: nar,
           visualPrompt: s.visualPrompt || topic,
-          stockKeyword: s.stockKeyword || topic.split(' ').slice(0, 3).join(' '),
+          stockKeyword: s.stockKeyword || (Array.isArray(s.stockQueries) && s.stockQueries[0]) || topic.split(' ').slice(0, 3).join(' '),
+          stockQueries: Array.isArray(s.stockQueries) && s.stockQueries.length > 0
+            ? s.stockQueries.map(q => String(q || '').trim()).filter(Boolean).slice(0, 3)
+            : [s.stockKeyword || topic.split(' ').slice(0, 3).join(' ')],
+          visualMood: s.visualMood || 'focused',
           motion: ['zoom-in', 'zoom-out', 'pan-left', 'pan-right'].includes(s.motion) ? s.motion : 'zoom-in',
           accentColor: palette[(idx % 2) + 1] || '#06b6d4',
           duration: Math.max(3.5, Math.round((words / 2.6) * 10) / 10),
@@ -411,11 +683,24 @@ Return strictly valid JSON with this exact shape:
         };
       });
 
+      const seoObj = aiResult.seo || {};
+      const draftProj = { topic, scenes: normalizedScenes, seo: seoObj, monetizationShield: true, colorGrade: 'natural-cinema', filmGrain: true, channelHandle: '@ApexAIWealth' };
+      const preAlg = analyzeAlgorithmScore(draftProj);
+      const preComp = auditMonetizationCompliance(draftProj);
+
+      // Self-Optimizing Policy + Retention Doctor: otomatis menyempurnakan jika ada risiko aturan AdSense, klise AI, atau Hook/Retensi lemah!
+      let finalAudit = preAlg;
+      if (preComp.flaggedWords.length > 0 || preComp.flaggedCliches.length > 0 || preAlg.overall < 83 || preAlg.hookScore < 80 || preAlg.retentionScore < 76) {
+        const polished = await aiPolishNarrativeForPolicyAndRetention(draftProj, settings);
+        finalAudit = polished.algorithmAudit;
+      }
+
       return {
-        source: `${settings.aiProvider.toUpperCase()} AI (${aiResult.__usedModel || settings.aiModel || 'gemini-3.5-flash-lite'})`,
+        source: `${settings.aiProvider.toUpperCase()} AI (${aiResult.__usedModel || settings.aiModel || 'gemini-2.5-flash'})`,
+        algorithmAudit: finalAudit,
         strategy: aiResult.strategy || {},
-        scenes: normalizedScenes,
-        seo: aiResult.seo || {},
+        scenes: draftProj.scenes,
+        seo: draftProj.seo,
       };
     }
   } catch (err) {
@@ -780,81 +1065,183 @@ function getBroadMovingVideoQueries(scene) {
 }
 
 // Helper: Live Free Internet Video Hunter (Wikimedia Commons 1080p .webm + NASA Public Domain HD .mp4 — ZERO API KEY!)
+// Semantic Relevance Scorer for Internet Video Candidates (Scores title, description, tags, categories against scene!)
+function scoreInternetVideoCandidate(metaText, scene, extraQueries = []) {
+  const hay = String(metaText || '').toLowerCase();
+  if (!hay) return 0;
+
+  // Hard reject non-B-roll junk (interviews, lectures, logos, diagrams, flags, spoken articles, cartoons)
+  if (/(pronunciation|spoken\s+wikipedia|wikipedia|animation_test|diagram|logo|flag|interview|lecture|speech|webinar|press\s+conference|podcast\s+episode|newsreel|192\d|193\d|194\d|195\d|silent\s+film|black\s+and\s+white)/i.test(hay)) {
+    return -100;
+  }
+
+  const stopWords = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'about', 'what', 'when', 'where', 'have', 'will', 'they', 'them', 'their', 'just', 'like', 'more', 'very', 'shot', 'video', 'clip', 'cinematic', 'documentary', 'film']);
+  const tok = str => Array.from(new Set((String(str || '').toLowerCase().match(/[a-z0-9]{3,}/g) || []).filter(w => !stopWords.has(w))));
+
+  const primaryTokens = tok([scene.stockKeyword || '', ...(scene.stockQueries || []), ...extraQueries].join(' '));
+  const visualTokens = tok(scene.visualPrompt || '');
+  const narTokens = tok(`${scene.headline || ''} ${scene.narration || ''}`);
+
+  let score = 0;
+  for (const w of primaryTokens) {
+    if (hay.includes(w)) score += 9;
+  }
+  for (const w of visualTokens) {
+    if (hay.includes(w)) score += 4.5;
+  }
+  for (const w of narTokens) {
+    if (hay.includes(w)) score += 2.5;
+  }
+  // Slight bonus for modern HD / timelapse / aerial / footage keywords
+  if (/(timelapse|time-lapse|aerial|drone|hd|1080|4k|city|office|modern|technology|people|street)/i.test(hay)) {
+    score += 3;
+  }
+  return score;
+}
+
+function buildSmartSceneSearchQueries(scene) {
+  const rawList = [
+    ...(Array.isArray(scene.stockQueries) ? scene.stockQueries : []),
+    scene.stockKeyword || '',
+    scene.fallbackKeyword || '',
+  ];
+  const cleaned = rawList
+    .map(q => String(q || '').replace(/[^a-zA-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim())
+    .map(q => q.split(/\s+/).filter(w => w.length >= 3).slice(0, 3).join(' '))
+    .filter(q => q.length >= 4);
+  const broad = getBroadMovingVideoQueries(scene);
+  return Array.from(new Set([...cleaned, ...broad])).slice(0, 5);
+}
+
+// Optional AI Vision Verification for Newly Discovered Internet Videos (Checks actual frames + caches vision index!)
+export async function verifyInternetClipWithVision(videoUrl, clipName, scene, settings) {
+  if (!videoUrl || !settings?.aiApiKey?.trim() || settings?.aiProvider !== 'gemini') return { passed: true, vision: null };
+  try {
+    const info = await analyzeVideoClipWithGeminiVision({ url: videoUrl, name: clipName || 'internet_clip', type: 'video' }, settings);
+    if (!info?.sceneSummary) return { passed: true, vision: null };
+    const visText = [
+      info.sceneSummary,
+      info.action,
+      info.mood,
+      ...(info.subjects || []),
+      ...(info.keywords || []),
+      ...(info.bestForTopics || []),
+    ].join(' ');
+    const matchScore = scoreInternetVideoCandidate(visText, scene);
+    // Reject obvious blank screens, pure text slides, or totally off-topic clips
+    const isJunk = /(blank\s+screen|black\s+screen|text\s+slide|powerpoint|title\s+card|watermark|static\s+logo)/i.test(info.sceneSummary);
+    return {
+      passed: !isJunk && matchScore >= 2,
+      matchScore,
+      vision: info,
+    };
+  } catch {
+    return { passed: true, vision: null };
+  }
+}
+
+// Smart Internet Video Hunter v2: Wikimedia Commons (with extmetadata Semantic Ranking) + NASA HD + Internet Archive CC/PD Footage!
 export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', isLocalServer = false) {
   const isVert = aspectRatio === '9:16';
-  const rawQuery = (scene.stockKeyword || scene.headline || '').replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
-  const cleanWords = rawQuery.split(/\s+/).filter(w => w.length >= 3).slice(0, 2);
-  const primaryQuery = cleanWords.join(' ');
-  const broadQueries = getBroadMovingVideoQueries(scene);
-  const queryAttempts = [primaryQuery, ...broadQueries].filter(Boolean).slice(0, 3);
-  const slugBase = (cleanWords.join('_') || 'scene').toLowerCase().slice(0, 24);
+  const queryAttempts = buildSmartSceneSearchQueries(scene);
+  const slugBase = (queryAttempts[0] || 'scene').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24);
 
-  // Source A: Wikimedia Commons Live HD .webm Video Search (Direct CORS *, Byte-Range Streaming on both HP & PC!)
-  for (const qTry of queryAttempts) {
+  // SOURCE A: Wikimedia Commons Live HD .webm Video Search with REAL extmetadata Semantic Scoring!
+  const wikiCandidates = [];
+  for (const qTry of queryAttempts.slice(0, 3)) {
     try {
-      const wikiVidApi = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:video ' + qTry)}&gsrnamespace=6&gsrlimit=10&prop=imageinfo&iiprop=url|mime|size&format=json&origin=*`;
-      const wRes = await proxyFetch(wikiVidApi, { timeoutMs: 8000 });
-      if (wRes.ok) {
-        const wData = await wRes.json();
-        const pages = Object.values(wData?.query?.pages || {});
-        const goodVideos = pages
-          .map(p => ({ title: p?.title || '', info: p?.imageinfo?.[0] }))
-          .filter(({ title, info }) => {
-            if (!info?.url || info.mime !== 'video/webm') return false;
-            const cleanUrl = info.url.split('?')[0];
-            if (recentlyUsedVisualUrls.has(cleanUrl) || inFlightVisualIds.has(cleanUrl)) return false;
-            if (!info.size || info.size < 200000 || info.size > 38 * 1024 * 1024) return false;
-            if (info.duration && (info.duration < 3.0 || info.duration > 120)) return false;
-            if (/(pronunciation|spoken|wikipedia|animation_test|diagram|logo|flag|interview|lecture|speech|webinar)/i.test(title)) return false;
-            const w = info.width || 0;
-            const h = info.height || 0;
-            if (w < 640 || h < 360) return false;
-            if (!isVert && h > w * 1.15) return false;
-            return true;
-          });
+      const wikiVidApi = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:video ' + qTry)}&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url|mime|size|extmetadata&format=json&origin=*`;
+      const wRes = await proxyFetch(wikiVidApi, { timeoutMs: 8500 });
+      if (!wRes.ok) continue;
+      const wData = await wRes.json();
+      const pages = Object.values(wData?.query?.pages || {});
+      for (const p of pages) {
+        const title = p?.title || '';
+        const info = p?.imageinfo?.[0];
+        if (!info?.url || info.mime !== 'video/webm') continue;
+        const cleanUrl = info.url.split('?')[0];
+        if (recentlyUsedVisualUrls.has(cleanUrl) || inFlightVisualIds.has(cleanUrl)) continue;
+        if (!info.size || info.size < 200000 || info.size > 38 * 1024 * 1024) continue;
+        if (info.duration && (info.duration < 3.0 || info.duration > 120)) continue;
+        const w = info.width || 0;
+        const h = info.height || 0;
+        if (w < 640 || h < 360) continue;
+        if (!isVert && h > w * 1.15) continue;
 
-        if (goodVideos.length > 0) {
-          const chosen = goodVideos[Math.floor(Math.random() * Math.min(4, goodVideos.length))];
-          const videoUrl = chosen.info.url.split('?')[0];
-          reserveVisualId(videoUrl);
-          const cleanTitle = chosen.title.replace(/^File:/i, '').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30).toLowerCase();
+        const ext = info.extmetadata || {};
+        const descText = [
+          title.replace(/^File:/i, '').replace(/[_-]+/g, ' '),
+          ext.ObjectName?.value || '',
+          ext.ImageDescription?.value || '',
+          ext.Categories?.value || '',
+        ].join(' ').replace(/<[^>]+>/g, ' ');
 
-          // On Local PC: auto-download clips <= 20MB to broll/09_auto_downloaded_internet/ for permanent offline reuse
-          if (isLocalServer && chosen.info.size <= 20 * 1024 * 1024) {
-            const saved = await persistInternetMediaToLocalBroll(videoUrl, `inet_${slugBase}_${cleanTitle}.webm`, true);
-            if (saved?.url) {
-              return {
-                url: saved.url,
-                type: 'video',
-                source: 'Internet Video Auto-Download (Wikimedia HD)',
-                downloadedToBroll: true,
-                internetTitle: chosen.title.replace(/^File:/i, ''),
-              };
-            }
-          }
-
-          // Instant Zero-Wait Direct CORS Streaming (Wikimedia sends Access-Control-Allow-Origin: * & Accept-Ranges: bytes!)
-          return {
-            url: videoUrl,
-            type: 'video',
-            source: 'Internet Video Live Stream (Wikimedia HD)',
-            internetTitle: chosen.title.replace(/^File:/i, ''),
-          };
-        }
+        const relScore = scoreInternetVideoCandidate(descText, scene, [qTry]);
+        if (relScore < 0) continue;
+        const hdBonus = w >= 1280 ? 4 : 0;
+        const idealDurBonus = info.duration && info.duration >= 5 && info.duration <= 35 ? 3 : 0;
+        wikiCandidates.push({
+          title,
+          info,
+          url: cleanUrl,
+          score: relScore + hdBonus + idealDurBonus,
+          matchedQuery: qTry,
+        });
       }
+      // Stop searching early if we already found a strong semantic match!
+      if (wikiCandidates.some(c => c.score >= 16)) break;
     } catch {}
   }
 
-  // Source B: NASA Free Public Domain HD Video Library (Fixed URL space encoding + Works on BOTH PC & HP!)
-  if (/(tech|ai|robot|science|space|earth|data|future|cyber|lab|engineer|global|medical|research|climate|energy|satellite|network|computer)/i.test(`${primaryQuery} ${scene.narration || ''}`)) {
+  if (wikiCandidates.length > 0) {
+    wikiCandidates.sort((a, b) => b.score - a.score);
+    const topPool = wikiCandidates.slice(0, 3);
+    const chosen = topPool[0].score >= 12 ? topPool[0] : topPool[Math.floor(Math.random() * topPool.length)];
+    reserveVisualId(chosen.url);
+    const cleanTitle = chosen.title.replace(/^File:/i, '').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30).toLowerCase();
+
+    if (isLocalServer && chosen.info.size <= 20 * 1024 * 1024) {
+      const saved = await persistInternetMediaToLocalBroll(chosen.url, `inet_${slugBase}_${cleanTitle}.webm`, true);
+      if (saved?.url) {
+        return {
+          url: saved.url,
+          type: 'video',
+          source: `Internet Video Auto-Download (Wikimedia HD • Match ${Math.round(chosen.score)})`,
+          downloadedToBroll: true,
+          internetTitle: chosen.title.replace(/^File:/i, ''),
+          matchScore: chosen.score,
+        };
+      }
+    }
+
+    return {
+      url: chosen.url,
+      type: 'video',
+      source: `Internet Video Live Stream (Wikimedia HD • Match ${Math.round(chosen.score)})`,
+      internetTitle: chosen.title.replace(/^File:/i, ''),
+      matchScore: chosen.score,
+    };
+  }
+
+  // SOURCE B: NASA Free Public Domain HD Video Library (Scored by Title + Description + Keywords!)
+  if (/(tech|ai|robot|science|space|earth|data|future|cyber|lab|engineer|global|medical|research|climate|energy|satellite|network|computer)/i.test(`${queryAttempts.join(' ')} ${scene.narration || ''}`)) {
     try {
-      const nasaQuery = primaryQuery || 'technology robot';
-      const nasaApi = `https://images-api.nasa.gov/search?q=${encodeURIComponent(nasaQuery)}&media_type=video&page_size=6`;
+      const nasaQuery = queryAttempts[0] || 'technology robot';
+      const nasaApi = `https://images-api.nasa.gov/search?q=${encodeURIComponent(nasaQuery)}&media_type=video&page_size=10`;
       const nRes = await proxyFetch(nasaApi, { timeoutMs: 7500 });
       if (nRes.ok) {
         const nData = await nRes.json();
-        const items = (nData?.collection?.items || []).filter(it => it?.href && !recentlyUsedVisualUrls.has(it.href));
-        for (const it of items.slice(0, 3)) {
+        const items = (nData?.collection?.items || [])
+          .filter(it => it?.href && !recentlyUsedVisualUrls.has(it.href))
+          .map(it => {
+            const d = it.data?.[0] || {};
+            const txt = `${d.title || ''} ${d.description || ''} ${(d.keywords || []).join(' ')}`;
+            return { it, score: scoreInternetVideoCandidate(txt, scene, [nasaQuery]) };
+          })
+          .filter(x => x.score >= 0)
+          .sort((a, b) => b.score - a.score);
+
+        for (const { it, score } of items.slice(0, 3)) {
           try {
             const colUrl = encodeURI(it.href.replace(/^http:/, 'https:'));
             const colRes = await proxyFetch(colUrl, { timeoutMs: 7000 });
@@ -872,9 +1259,10 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
                   return {
                     url: saved.url,
                     type: 'video',
-                    source: 'Internet Video Auto-Download (NASA HD)',
+                    source: `Internet Video Auto-Download (NASA HD • Match ${Math.round(score)})`,
                     downloadedToBroll: true,
                     internetTitle: it.data?.[0]?.title || nasaId,
+                    matchScore: score,
                   };
                 }
               } else {
@@ -885,8 +1273,9 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
                     return {
                       url: URL.createObjectURL(blob),
                       type: 'video',
-                      source: 'Internet Video Live (NASA HD)',
+                      source: `Internet Video Live (NASA HD • Match ${Math.round(score)})`,
                       internetTitle: it.data?.[0]?.title || nasaId,
+                      matchScore: score,
                     };
                   }
                 }
@@ -898,18 +1287,74 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
     } catch {}
   }
 
+  // SOURCE C (NEW v5.4!): Internet Archive (archive.org) Open Creative Commons / Stock Footage HD .mp4 Hunter!
+  try {
+    const qArc = queryAttempts[0] || 'city technology';
+    const arcSearchUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(`(${qArc}) AND mediatype:(movies) AND (collection:(stock_footage) OR subject:(b-roll) OR subject:(stock) OR subject:(timelapse))`)}&fl[]=identifier,title,description,subject&rows=8&page=1&output=json`;
+    const aRes = await proxyFetch(arcSearchUrl, { timeoutMs: 8000 });
+    if (aRes.ok) {
+      const aData = await aRes.json();
+      const docs = (aData?.response?.docs || [])
+        .filter(d => d?.identifier && !recentlyUsedVisualUrls.has(`arc:${d.identifier}`))
+        .map(d => {
+          const txt = `${d.title || ''} ${d.description || ''} ${Array.isArray(d.subject) ? d.subject.join(' ') : (d.subject || '')}`;
+          return { d, score: scoreInternetVideoCandidate(txt, scene, [qArc]) };
+        })
+        .filter(x => x.score >= 2)
+        .sort((a, b) => b.score - a.score);
+
+      for (const { d, score } of docs.slice(0, 2)) {
+        try {
+          const metaRes = await proxyFetch(`https://archive.org/metadata/${encodeURIComponent(d.identifier)}`, { timeoutMs: 7000 });
+          if (!metaRes.ok) continue;
+          const meta = await metaRes.json();
+          const mp4 = (meta?.files || []).find(f =>
+            /\.mp4$/i.test(f.name || '') &&
+            Number(f.size || 0) >= 250000 &&
+            Number(f.size || 0) <= 24 * 1024 * 1024
+          );
+          if (mp4?.name) {
+            const dlUrl = `https://archive.org/download/${encodeURIComponent(d.identifier)}/${encodeURIComponent(mp4.name)}`;
+            reserveVisualId(`arc:${d.identifier}`);
+            if (isLocalServer) {
+              const saved = await persistInternetMediaToLocalBroll(dlUrl, `arc_${slugBase}_${d.identifier.slice(0, 20)}.mp4`, true);
+              if (saved?.url) {
+                return {
+                  url: saved.url,
+                  type: 'video',
+                  source: `Internet Archive Stock Video (Match ${Math.round(score)})`,
+                  downloadedToBroll: true,
+                  internetTitle: d.title || d.identifier,
+                  matchScore: score,
+                };
+              }
+            } else {
+              return {
+                url: dlUrl,
+                type: 'video',
+                source: `Internet Archive Live Stream (Match ${Math.round(score)})`,
+                internetTitle: d.title || d.identifier,
+                matchScore: score,
+              };
+            }
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+
   return null;
 }
 
-// Fetch Visual for a Scene — MOVING VIDEO FIRST (Veo / Pexels / Pixabay / Live Internet HD Video), Static Photo only as last fallback!
+// Fetch Visual for a Scene — SEMANTICALLY RANKED MOVING VIDEO FIRST (Veo / Pexels / Pixabay / Smart Internet HD Video + Vision Check)!
 export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', options = {}) {
   const isLocalServer = !!options.isLocalServer;
+  const verifyWithVision = options.verifyWithVision === true;
   const mode = settings.visualProvider || 'ai-match';
   const isVertical = aspectRatio === '9:16';
   const width = isVertical ? 720 : 1280;
   const height = isVertical ? 1280 : 720;
 
-  // MODE 1: Google Veo Text-to-Video (100% Real AI Moving Video Matching Narration!)
   if (mode === 'veo') {
     const veoRes = await generateVeoVideoForScene(scene, settings, aspectRatio);
     if (veoRes?.url) return veoRes;
@@ -917,62 +1362,99 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
     if (internetVid) return { ...internetVid, warning: veoRes?.error || 'Veo fallback ke Video HD Internet' };
   }
 
-  const HUMAN_FALLBACKS = ['entrepreneur working laptop', 'people walking city street', 'business team meeting', 'person talking studio', 'person thinking window', 'creator editing computer'];
-  const fallbackKw = scene.fallbackKeyword || HUMAN_FALLBACKS[Math.floor(Math.random() * HUMAN_FALLBACKS.length)];
-  const searchTerms = [scene.stockKeyword || scene.headline || 'people working', fallbackKw];
+  const searchTerms = buildSmartSceneSearchQueries(scene).slice(0, 3);
 
-  // PRIORITY 1: Pexels Real HD Stock VIDEO (.mp4) (if API key provided)
+  // PRIORITY 1: Pexels Real HD Stock VIDEO (.mp4) — Semantically Ranked + Anti-Duplicate!
   if (settings.pexelsApiKey?.trim()) {
     const orientation = isVertical ? 'portrait' : 'landscape';
-    for (const term of searchTerms) {
+    const pexCandidates = [];
+    for (const term of searchTerms.slice(0, 2)) {
       try {
-        const vidSearchUrl = `https://api.pexels.com/videos/search?query=${encodeURIComponent(term)}&orientation=${orientation}&per_page=5`;
+        const vidSearchUrl = `https://api.pexels.com/videos/search?query=${encodeURIComponent(term)}&orientation=${orientation}&per_page=10`;
         const vRes = await proxyFetch(vidSearchUrl, { headers: { Authorization: settings.pexelsApiKey.trim() } });
-        if (vRes.ok) {
-          const vData = await vRes.json();
-          if (vData.videos?.length > 0) {
-            const item = vData.videos[Math.floor(Math.random() * Math.min(4, vData.videos.length))];
-            const mp4File = item?.video_files?.find(f => f.file_type === 'video/mp4' && f.width >= 720 && f.width <= 1920) || item?.video_files?.[0];
-            if (mp4File?.link) {
-              const binRes = await proxyFetch(mp4File.link);
-              if (binRes.ok) {
-                const blob = await binRes.blob();
-                if (blob.size > 15000) return { url: URL.createObjectURL(blob), type: 'video', source: 'Pexels HD B-Roll Video' };
-              }
-            }
+        if (!vRes.ok) continue;
+        const vData = await vRes.json();
+        for (const item of (vData.videos || [])) {
+          const vidKey = `pexels:${item.id}`;
+          if (recentlyUsedVisualUrls.has(vidKey) || inFlightVisualIds.has(vidKey)) continue;
+          const slugText = `${item.url || ''} ${term}`.replace(/[-_/]+/g, ' ');
+          const rel = scoreInternetVideoCandidate(slugText, scene, [term]);
+          const durBonus = item.duration >= 4 && item.duration <= 30 ? 4 : 0;
+          const mp4File = item?.video_files?.find(f => f.file_type === 'video/mp4' && f.width >= 720 && f.width <= 1920) || item?.video_files?.[0];
+          if (mp4File?.link) {
+            pexCandidates.push({ vidKey, link: mp4File.link, score: rel + durBonus, id: item.id, term });
           }
         }
+        if (pexCandidates.length >= 4) break;
       } catch {}
     }
-  }
-
-  // PRIORITY 2: Pixabay Real HD Stock VIDEO (.mp4) (if API key provided)
-  if (settings.pixabayApiKey?.trim()) {
-    for (const term of searchTerms) {
+    if (pexCandidates.length > 0) {
+      pexCandidates.sort((a, b) => b.score - a.score);
+      const best = pexCandidates[0];
+      reserveVisualId(best.vidKey);
       try {
-        const pixUrl = `https://pixabay.com/api/videos/?key=${encodeURIComponent(settings.pixabayApiKey.trim())}&q=${encodeURIComponent(term)}&per_page=5`;
-        const pxRes = await proxyFetch(pixUrl);
-        if (pxRes.ok) {
-          const pxData = await pxRes.json();
-          if (pxData.hits?.length > 0) {
-            const hit = pxData.hits[Math.floor(Math.random() * Math.min(4, pxData.hits.length))];
-            const vidLink = hit?.videos?.medium?.url || hit?.videos?.small?.url;
-            if (vidLink) {
-              const binRes = await proxyFetch(vidLink);
-              if (binRes.ok) {
-                const blob = await binRes.blob();
-                if (blob.size > 15000) return { url: URL.createObjectURL(blob), type: 'video', source: 'Pixabay HD B-Roll Video' };
-              }
-            }
-          }
+        const binRes = await proxyFetch(best.link, { timeoutMs: 18000 });
+        if (binRes.ok) {
+          const blob = await binRes.blob();
+          if (blob.size > 15000) return { url: URL.createObjectURL(blob), type: 'video', source: `Pexels HD Video (Smart Match)` };
         }
       } catch {}
     }
   }
 
-  // PRIORITY 3 (REAL MOVING VIDEO — ZERO API KEY!): Live Internet HD Moving Video Hunter (Wikimedia .webm + NASA .mp4)!
+  // PRIORITY 2: Pixabay Real HD Stock VIDEO (.mp4) — Semantically Ranked by Tags + Anti-Duplicate!
+  if (settings.pixabayApiKey?.trim()) {
+    const pixCandidates = [];
+    for (const term of searchTerms.slice(0, 2)) {
+      try {
+        const pixUrl = `https://pixabay.com/api/videos/?key=${encodeURIComponent(settings.pixabayApiKey.trim())}&q=${encodeURIComponent(term)}&per_page=10`;
+        const pxRes = await proxyFetch(pixUrl);
+        if (!pxRes.ok) continue;
+        const pxData = await pxRes.json();
+        for (const hit of (pxData.hits || [])) {
+          const vidKey = `pixabay:${hit.id}`;
+          if (recentlyUsedVisualUrls.has(vidKey) || inFlightVisualIds.has(vidKey)) continue;
+          const vidLink = hit?.videos?.medium?.url || hit?.videos?.small?.url;
+          if (!vidLink) continue;
+          const rel = scoreInternetVideoCandidate(`${hit.tags || ''} ${term}`, scene, [term]);
+          const durBonus = hit.duration >= 4 && hit.duration <= 35 ? 4 : 0;
+          pixCandidates.push({ vidKey, link: vidLink, score: rel + durBonus });
+        }
+        if (pixCandidates.length >= 4) break;
+      } catch {}
+    }
+    if (pixCandidates.length > 0) {
+      pixCandidates.sort((a, b) => b.score - a.score);
+      const best = pixCandidates[0];
+      reserveVisualId(best.vidKey);
+      try {
+        const binRes = await proxyFetch(best.link, { timeoutMs: 18000 });
+        if (binRes.ok) {
+          const blob = await binRes.blob();
+          if (blob.size > 15000) return { url: URL.createObjectURL(blob), type: 'video', source: `Pixabay HD Video (Smart Match)` };
+        }
+      } catch {}
+    }
+  }
+
+  // PRIORITY 3 (REAL MOVING VIDEO — ZERO API KEY!): Smart Semantic Internet Video Hunter (Wikimedia + NASA + Internet Archive)!
   const internetVid = await searchInternetVideoForScene(scene, aspectRatio, isLocalServer);
-  if (internetVid) return internetVid;
+  if (internetVid) {
+    if (verifyWithVision && settings?.aiApiKey?.trim()) {
+      const vCheck = await verifyInternetClipWithVision(internetVid.url, internetVid.internetTitle || scene.stockKeyword, scene, settings);
+      if (vCheck.vision) internetVid.visionInfo = vCheck.vision;
+      if (vCheck.passed) return internetVid;
+      // If Gemini Vision caught an off-topic/blank internet video, try once more with next query or fallback to narrative-matched AI image!
+      const retryVid = await searchInternetVideoForScene(
+        { ...scene, stockQueries: (scene.stockQueries || []).slice(1) },
+        aspectRatio,
+        isLocalServer
+      );
+      if (retryVid) return retryVid;
+    } else {
+      return internetVid;
+    }
+  }
 
   // PRIORITY 4 (Static Backup Only If All Video Sources Failed): AI Narrative-Matched Still -> 72 Verified HD Unsplash Photos
   const aiStill = await generateNarrativeMatchedAiStill(scene, width, height, settings, aspectRatio);
@@ -981,51 +1463,33 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
   const curated = await fetchVerifiedDocumentaryPhoto(scene, width, height);
   if (curated) return curated;
 
-  // Layer 5 (Last-Resort Archive Fallback): Wikimedia Commons with strict anti-painting/anti-historical filter
-  const WIKI_QUERIES = [scene.stockKeyword, scene.fallbackKeyword].filter(Boolean);
-  for (const qPhoto of WIKI_QUERIES) {
-    try {
-      const cleanQ = qPhoto.split(/\s+/).slice(0, 4).join(' ');
-      const photoApi = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:bitmap ' + cleanQ)}&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1280&format=json&origin=*`;
-      const pRes = await proxyFetch(photoApi, { timeoutMs: 9000 });
-      if (pRes.ok) {
-        const pData = await pRes.json();
-        const pages = Object.values(pData?.query?.pages || {});
-        const urls = pages
-          .filter(p => {
-            const title = p?.title || '';
-            const info = p?.imageinfo?.[0];
-            if (!info?.thumburl) return false;
-            if (/(logo|icon|svg|map|diagram|chart|flag|coat_of_arms|seal|signature|stamp|painting|portrait|engraving|drawing|statue|bust|oil_on_canvas|etching|woodcut|museum|coin|medal|historical|16\d\d|17\d\d|18\d\d|19[0-8]\d)/i.test(title)) return false;
-            if (info.mime && !info.mime.startsWith('image/jpeg')) return false;
-            return true;
-          })
-          .map(p => p.imageinfo[0].thumburl);
-        const pick = pickUnusedUrl(urls);
-        if (pick) {
-          const imgRes = await proxyFetch(pick, { timeoutMs: 10000 });
-          if (imgRes.ok) {
-            const blob = await imgRes.blob();
-            if (blob.size > 5000) {
-              return { url: URL.createObjectURL(blob), type: 'image', source: 'Wikimedia Real Photo' };
-            }
-          }
-        }
-      }
-    } catch {}
-  }
-
   return { url: '', type: 'procedural', source: 'Fallback' };
 }
 
 // --- COMPETITOR VIRAL ANALYZER & BLUEPRINT CLONER ---
 export async function analyzeCompetitorVideo(videoUrl, settings) {
-  const res = await fetch(`/api/competitor?url=${encodeURIComponent(videoUrl)}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Cannot analyze URL (${res.status})`);
+  let meta = null;
+  try {
+    const res = await fetch(`/api/competitor?url=${encodeURIComponent(videoUrl)}`);
+    if (res.ok) meta = await res.json();
+  } catch {}
+  if (!meta) {
+    const m = String(videoUrl || '').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/embed\/|^)([a-zA-Z0-9_-]{11})/);
+    const vidId = m ? m[1] : null;
+    const watchUrl = vidId ? `https://www.youtube.com/watch?v=${vidId}` : videoUrl;
+    const oembedRes = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`);
+    if (!oembedRes.ok) throw new Error(`Cannot analyze URL (${oembedRes.status})`);
+    const raw = await oembedRes.json();
+    meta = {
+      ok: true,
+      videoId: vidId,
+      watchUrl,
+      title: raw.title || 'Viral Video',
+      authorName: raw.author_name || '',
+      thumbnailUrl: vidId ? `https://i.ytimg.com/vi/${vidId}/hqdefault.jpg` : (raw.thumbnail_url || ''),
+      isShort: String(videoUrl).includes('/shorts/') || raw.height > raw.width,
+    };
   }
-  const meta = await res.json();
   const title = meta.title || 'Viral Video';
 
   // Analyze title psychology locally + optionally enhance via LLM
@@ -1166,11 +1630,12 @@ Return ONLY strictly valid JSON with this exact schema:
   ];
 
   const requested = (settings.aiModel || '').trim();
+  const isLegacy = !requested || requested.includes('3.5') || requested.includes('3.0');
   const candidateModels = Array.from(new Set([
-    requested && requested !== 'gemini-2.5-flash' ? requested : 'gemini-3.5-flash-lite',
-    'gemini-3.5-flash-lite',
-    'gemini-3.0-flash',
+    isLegacy ? 'gemini-2.5-flash' : requested,
+    'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
   ]));
 
   let lastErr = '';

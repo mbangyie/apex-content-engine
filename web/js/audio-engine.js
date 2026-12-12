@@ -38,11 +38,20 @@ export const DUBBING_LANGUAGES = [
   { code: 'id', name: 'Bahasa Indonesia (Lokal)', market: 'GLOBAL', rpmNote: 'Fast Local Viral Reach' },
 ];
 
+export function cleanNarrationForSpeech(rawText) {
+  return String(rawText || '')
+    .replace(/\[.*?\]/g, ' ')
+    .replace(/\(pause\)|\(sfx[^)]*\)/gi, ' ')
+    .replace(/[\*#_~`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 let multilangTtsDownUntil = 0;
 
 export async function synthesizeVoiceover(text, settings, langCode = 'en') {
   const provider = settings.ttsProvider || 'multilang';
-  const cleanText = (text || '').trim();
+  const cleanText = cleanNarrationForSpeech(text);
   if (!cleanText) throw new Error('Narration text is empty');
 
   // 1. ElevenLabs Neural TTS (Studio-Grade Natural Human Voice)
@@ -93,7 +102,7 @@ export async function synthesizeVoiceover(text, settings, langCode = 'en') {
   // 3. Cloud & Local Multi-Language Neural-Style TTS (.MP3 — works online on Netlify + locally in 8 languages!)
   if ((provider === 'multilang' || langCode !== 'en') && Date.now() >= multilangTtsDownUntil) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 7500);
+    const timer = setTimeout(() => ctrl.abort(), 9500);
     try {
       const res = await fetch('/api/tts/multilang', {
         method: 'POST',

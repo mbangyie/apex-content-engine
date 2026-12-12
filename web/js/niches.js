@@ -1,12 +1,12 @@
 // Global Tier-1 High-RPM Niche & Algorithm Intelligence Engine
 
 export const TARGET_MARKETS = [
-  { code: 'US', lang: 'en', name: 'United States (Tier-1 #1 RPM)', rpmMultiplier: 1.45, currency: 'USD', peakTimesWIB: ['20:00 WIB (09:00 EST)', '00:00 WIB (13:00 EST)', '04:00 WIB (17:00 EST)'] },
-  { code: 'AU', lang: 'en', name: 'Australia (Tier-1 High CPM)', rpmMultiplier: 1.35, currency: 'AUD', peakTimesWIB: ['14:00 WIB (17:00 AEST)', '17:00 WIB (20:00 AEST)'] },
-  { code: 'CA', lang: 'en', name: 'Canada (Tier-1 Strong RPM)', rpmMultiplier: 1.28, currency: 'CAD', peakTimesWIB: ['21:00 WIB (10:00 EST)', '03:00 WIB (16:00 EST)'] },
-  { code: 'GB', lang: 'en', name: 'United Kingdom (Tier-1)', rpmMultiplier: 1.22, currency: 'GBP', peakTimesWIB: ['21:00 WIB (14:00 GMT)', '01:00 WIB (18:00 GMT)'] },
-  { code: 'DE', lang: 'de', name: 'Germany (High EU CPM)', rpmMultiplier: 1.18, currency: 'EUR', peakTimesWIB: ['22:00 WIB (16:00 CET)', '00:30 WIB (18:30 CET)'] },
-  { code: 'GLOBAL', lang: 'en', name: 'Global English (US + UK + CA + AU)', rpmMultiplier: 1.25, currency: 'USD', peakTimesWIB: ['21:00 WIB (Prime EU/US Morning)', '01:00 WIB (US Midday Peak)'] },
+  { code: 'US', lang: 'en', name: 'United States (Tier-1 #1 RPM)', rpmMultiplier: 1.45, currency: 'USD', peakTimesWIB: ['12:00 / 15:00 / 18:00 New York (otomatis EST/EDT)'] },
+  { code: 'AU', lang: 'en', name: 'Australia (Tier-1 High CPM)', rpmMultiplier: 1.35, currency: 'AUD', peakTimesWIB: ['12:00 / 15:00 / 17:00 Sydney (otomatis AEST/AEDT)'] },
+  { code: 'CA', lang: 'en', name: 'Canada (Tier-1 Strong RPM)', rpmMultiplier: 1.28, currency: 'CAD', peakTimesWIB: ['12:00 / 15:00 / 18:00 Toronto (otomatis EST/EDT)'] },
+  { code: 'GB', lang: 'en', name: 'United Kingdom (Tier-1)', rpmMultiplier: 1.22, currency: 'GBP', peakTimesWIB: ['12:00 / 15:00 / 17:00 London (otomatis GMT/BST)'] },
+  { code: 'DE', lang: 'de', name: 'Germany (High EU CPM)', rpmMultiplier: 1.18, currency: 'EUR', peakTimesWIB: ['12:00 / 15:00 / 17:00 Berlin (otomatis CET/CEST)'] },
+  { code: 'GLOBAL', lang: 'en', name: 'Global English (US + UK + CA + AU)', rpmMultiplier: 1.25, currency: 'USD', peakTimesWIB: ['10:00 / 13:00 New York = 15:00 / 18:00 London (otomatis DST)'] },
 ];
 
 export const HIGH_RPM_NICHES = [
@@ -127,25 +127,72 @@ const POWER_WORDS = [
 ];
 
 const DEMONETIZATION_RISKS = [
-  { word: 'kill', risk: 'Violence / Yellow Icon Risk', fix: 'eliminate', safeRegex: /\bkill(ed|ing|s)?\b/gi },
-  { word: 'murder', risk: 'Graphic Crime Risk', fix: 'mysterious case', safeRegex: /\bmurder(ed|ing|s)?\b/gi },
-  { word: 'suicide', risk: 'Self-Harm Policy Violation', fix: 'mental crisis', safeRegex: /\bsuicide\b/gi },
-  { word: 'terrorist', risk: 'Sensitive Events Policy', fix: 'extremist threat', safeRegex: /\bterrorist(s)?\b/gi },
-  { word: 'hack bank', risk: 'Illegal Activity Policy', fix: 'cybersecurity case study', safeRegex: /\bhack\s+bank\b/gi },
-  { word: 'guaranteed money', risk: 'Financial Misleading Claim', fix: 'proven income framework', safeRegex: /\bguaranteed\s+money\b/gi },
-  { word: 'get rich quick', risk: 'Spam / Scam Classifier', fix: 'scalable wealth strategy', safeRegex: /\bget\s+rich\s+quick\b/gi },
-  { word: '100% guaranteed', risk: 'Misleading Guarantee Claim', fix: 'data-backed strategy', safeRegex: /\b100%\s+guaranteed\b/gi },
-  { word: 'blood', risk: 'Graphic Content Trigger', fix: 'intense scene', safeRegex: /\bblood(y)?\b/gi },
-  { word: 'drugs', risk: 'Dangerous Substances Trigger', fix: 'harmful substances', safeRegex: /\bdrug(s)?\b/gi },
-  { word: 'free cash hack', risk: 'Scam / Deceptive Practice', fix: 'smart savings method', safeRegex: /\bfree\s+cash\s+hack\b/gi },
-  { word: 'cure cancer', risk: 'Medical Misinformation Policy', fix: 'support cellular health', safeRegex: /\bcure\s+cancer\b/gi },
+  // 1. Violence / Graphic / Sensitive Events (Yellow/Red AdSense Icon)
+  { word: 'kill', category: 'policy', risk: 'Violence / Yellow Icon Risk', fix: 'eliminate', safeRegex: /\bkill(ed|ing|s)?\b/gi },
+  { word: 'murder', category: 'policy', risk: 'Graphic Crime Risk', fix: 'mysterious case', safeRegex: /\bmurder(ed|ing|s)?\b/gi },
+  { word: 'suicide', category: 'policy', risk: 'Self-Harm Policy Violation', fix: 'severe mental crisis', safeRegex: /\bsuicide\b/gi },
+  { word: 'self-harm', category: 'policy', risk: 'Self-Harm Policy Violation', fix: 'emotional struggle', safeRegex: /\bself[\s-]harm\b/gi },
+  { word: 'terrorist', category: 'policy', risk: 'Sensitive Events Policy', fix: 'extremist threat', safeRegex: /\bterrorist(s)?\b/gi },
+  { word: 'mass shooting', category: 'policy', risk: 'Tragedy / Sensitive Events', fix: 'tragic incident', safeRegex: /\bmass\s+shooting(s)?\b/gi },
+  { word: 'blood', category: 'policy', risk: 'Graphic Content Trigger', fix: 'intense moment', safeRegex: /\bblood(y)?\b/gi },
+  { word: 'drugs', category: 'policy', risk: 'Dangerous Substances Trigger', fix: 'harmful substances', safeRegex: /\bdrug(s)?\b/gi },
+  { word: 'overdose', category: 'policy', risk: 'Dangerous Substances Trigger', fix: 'severe health crisis', safeRegex: /\boverdose(d|s)?\b/gi },
+  { word: 'assassinate', category: 'policy', risk: 'Violence Policy Trigger', fix: 'remove from power', safeRegex: /\bassassinat(e|ed|ion)\b/gi },
+
+  // 2. Misleading Financial / Scam / Spam Classifiers
+  { word: 'hack bank', category: 'policy', risk: 'Illegal Activity Policy', fix: 'cybersecurity case study', safeRegex: /\bhack\s+bank\b/gi },
+  { word: 'illegal hack', category: 'policy', risk: 'Harmful/Illegal Acts', fix: 'security vulnerability', safeRegex: /\billegal\s+hack\b/gi },
+  { word: 'guaranteed money', category: 'policy', risk: 'Financial Misleading Claim', fix: 'structured income framework', safeRegex: /\bguaranteed\s+money\b/gi },
+  { word: 'guaranteed profit', category: 'policy', risk: 'Financial Misleading Claim', fix: 'historical return pattern', safeRegex: /\bguaranteed\s+profit(s)?\b/gi },
+  { word: 'risk-free profit', category: 'policy', risk: 'Financial Misleading Claim', fix: 'lower-volatility approach', safeRegex: /\brisk[\s-]free\s+profit(s)?\b/gi },
+  { word: 'get rich quick', category: 'policy', risk: 'Spam / Scam Classifier', fix: 'scalable wealth strategy', safeRegex: /\bget\s+rich\s+quick\b/gi },
+  { word: 'get rich overnight', category: 'policy', risk: 'Spam / Scam Classifier', fix: 'accelerate long-term wealth', safeRegex: /\bget\s+rich\s+overnight\b/gi },
+  { word: 'easy money overnight', category: 'policy', risk: 'Deceptive Financial Claim', fix: 'practical income system', safeRegex: /\beasy\s+money\s+overnight\b/gi },
+  { word: '100% guaranteed', category: 'policy', risk: 'Misleading Guarantee Claim', fix: 'data-backed strategy', safeRegex: /\b100%\s+guaranteed\b/gi },
+  { word: 'free cash hack', category: 'policy', risk: 'Scam / Deceptive Practice', fix: 'smart savings method', safeRegex: /\bfree\s+cash\s+hack\b/gi },
+  { word: 'free money glitch', category: 'policy', risk: 'Scam / Deceptive Practice', fix: 'overlooked financial advantage', safeRegex: /\bfree\s+money\s+glitch\b/gi },
+  { word: 'secret loophole', category: 'policy', risk: 'Deceptive Financial Clickbait', fix: 'little-known legal rule', safeRegex: /\bsecret\s+loophole\b/gi },
+  { word: '100x guaranteed', category: 'policy', risk: 'Crypto Scam Classifier', fix: 'high-growth potential', safeRegex: /\b100x\s+guaranteed\b/gi },
+
+  // 3. Medical Misinformation Policy
+  { word: 'cure cancer', category: 'policy', risk: 'Medical Misinformation Policy', fix: 'support cellular health', safeRegex: /\bcure(s|d)?\s+cancer\b/gi },
+  { word: 'cure diabetes', category: 'policy', risk: 'Medical Misinformation Policy', fix: 'support blood sugar balance', safeRegex: /\bcure(s|d)?\s+diabetes\b/gi },
+  { word: 'miracle cure', category: 'policy', risk: 'Medical Misinformation Policy', fix: 'evidence-based habit', safeRegex: /\bmiracle\s+cure\b/gi },
+  { word: 'instant weight loss', category: 'policy', risk: 'Health Misleading Claim', fix: 'sustainable metabolic shift', safeRegex: /\binstant\s+weight\s+loss\b/gi },
+  { word: "doctors don't want you to know", category: 'policy', risk: 'Medical Conspiracy Clickbait', fix: 'recent clinical studies reveal', safeRegex: /doctors\s+don['’]?t\s+want\s+you\s+to\s+know/gi },
+
+  // 4. Deceptive Clickbait / False Urgency
+  { word: 'watch before deleted', category: 'policy', risk: 'Deceptive Clickbait Metadata', fix: 'watch this complete breakdown', safeRegex: /\bwatch\s+before\s+(it'?s\s+)?deleted\b/gi },
+  { word: 'banned by government', category: 'policy', risk: 'Misleading Policy Clickbait', fix: 'heavily debated by regulators', safeRegex: /\bbanned\s+by\s+(the\s+)?government\b/gi },
+  { word: 'youtube will delete this', category: 'policy', risk: 'Deceptive Clickbait Metadata', fix: 'few people talk about this', safeRegex: /\byoutube\s+will\s+delete\s+this\b/gi },
 ];
+
+// YouTube 2025/2026 Inauthentic / Mass-Produced AI Content Cliché Guard
+export const AI_SLOP_CLICHES = [
+  { phrase: "in today's fast-paced world", fix: 'right now', regex: /in\s+today['’]?s\s+fast[\s-]paced\s+(digital\s+)?world/gi },
+  { phrase: 'in this video we will', fix: 'here is what actually happens when', regex: /in\s+this\s+video,?\s+we\s+(will|are\s+going\s+to)\s+(explore|discuss|look\s+at|cover)/gi },
+  { phrase: "let's dive in", fix: 'look at the numbers', regex: /let['’]?s\s+dive\s+(right\s+)?in(to\s+it)?/gi },
+  { phrase: 'delve into', fix: 'unpack', regex: /\bdelv(e|ing)\s+into\b/gi },
+  { phrase: 'without further ado', fix: 'starting immediately', regex: /\bwithout\s+further\s+ado\b/gi },
+  { phrase: 'welcome back to my channel', fix: 'look closely at this shift', regex: /\bwelcome\s+back\s+to\s+(my|our|the)\s+channel\b/gi },
+  { phrase: 'game-changer', fix: 'turning point', regex: /\bgame[\s-]changer\b/gi },
+  { phrase: 'unlock the secret', fix: 'see the real mechanism', regex: /\bunlock\s+the\s+secret(s)?\b/gi },
+  { phrase: 'buckle up', fix: 'watch closely', regex: /\bbuckle\s+up\b/gi },
+  { phrase: "it's no secret that", fix: 'the data shows', regex: /it['’]?s\s+no\s+secret\s+that/gi },
+  { phrase: 'stop scrolling right now', fix: 'look at what just changed', regex: /\bstop\s+scrolling(\s+right\s+now)?\b/gi },
+];
+
+function testRuleSafe(regex, text) {
+  return new RegExp(regex.source, 'i').test(text);
+}
 
 export function analyzeAlgorithmScore(project) {
   const title = (project.seo?.selectedTitle || project.topic || '').trim();
   const scenes = project.scenes || [];
   const fullNarration = scenes.map(s => s.narration || '').join(' ');
   const firstScene = scenes[0]?.narration || '';
+  const midScenes = scenes.slice(1, Math.max(2, scenes.length - 1)).map(s => s.narration || '').join(' ');
+  const lastScene = scenes[scenes.length - 1]?.narration || '';
   const wordCount = fullNarration.split(/\s+/).filter(Boolean).length;
   const totalDuration = scenes.reduce((sum, s) => sum + (Number(s.duration) || 5), 0);
 
@@ -154,8 +201,8 @@ export function analyzeAlgorithmScore(project) {
   const lowerTitle = title.toLowerCase();
   const matchedPowerWords = POWER_WORDS.filter(w => lowerTitle.includes(w));
   ctrScore += Math.min(24, matchedPowerWords.length * 8);
-  if (/\d+/.test(title)) ctrScore += 10; // Numbers increase CTR
-  if (title.length >= 38 && title.length <= 68) ctrScore += 12; // Ideal YouTube mobile truncation range
+  if (/\d+/.test(title)) ctrScore += 10;
+  if (title.length >= 38 && title.length <= 68) ctrScore += 12;
   else if (title.length > 0 && title.length < 38) ctrScore += 5;
   ctrScore = Math.min(99, ctrScore);
 
@@ -164,12 +211,27 @@ export function analyzeAlgorithmScore(project) {
   const firstWords = firstScene.split(/\s+/).filter(Boolean).length;
   if (firstWords >= 10 && firstWords <= 42) hookScore += 18;
   if (/[?!]/.test(firstScene)) hookScore += 10;
-  if (/(imagine|what if|most people|nobody|secret|stop|right now|in the next|here's why|ever wondered)/i.test(firstScene)) {
-    hookScore += 18;
+  if (/\d+|%|\$/.test(firstScene)) hookScore += 8;
+  if (/(imagine|what if|most people|nobody|secret|quietly|right now|here'?s why|ever wondered|changed|mistake|truth|until)/i.test(firstScene)) {
+    hookScore += 14;
   }
-  hookScore = Math.min(99, hookScore);
+  if (/^(welcome|hello|hey guys|in this video|today we)/i.test(firstScene.trim())) {
+    hookScore -= 24;
+  }
+  hookScore = Math.max(30, Math.min(99, hookScore));
 
-  // 3. Pacing & Pattern Interrupt Score
+  // 3. Mid-Video Retention & Open-Loop Score
+  let retentionScore = 58;
+  if (/(but here'?s|what happened next|the real reason|even stranger|the twist|however|that'?s when|yet|most people miss|the second|meanwhile)/i.test(midScenes)) {
+    retentionScore += 22;
+  }
+  if (/\?|comment|which|would you|agree|what do you think/i.test(lastScene)) {
+    retentionScore += 14;
+  }
+  if (scenes.length >= 6) retentionScore += 5;
+  retentionScore = Math.min(99, retentionScore);
+
+  // 4. Pacing & Pattern Interrupt Score
   const avgSceneSec = scenes.length > 0 ? totalDuration / scenes.length : 10;
   let pacingScore = 55;
   if (scenes.length >= 5) pacingScore += 15;
@@ -179,34 +241,47 @@ export function analyzeAlgorithmScore(project) {
   if (hasVisualVariety) pacingScore += 6;
   pacingScore = Math.min(99, pacingScore);
 
-  // 4. Monetization Safety Check
-  const combinedText = `${title} ${fullNarration}`.toLowerCase();
-  const flagged = DEMONETIZATION_RISKS.filter(item => combinedText.includes(item.word));
-  const safetyScore = Math.max(40, 100 - flagged.length * 25);
+  // 5. Monetization Safety & Anti-AI-Slop Originality Check
+  const combinedText = `${title} ${fullNarration}`;
+  const flagged = DEMONETIZATION_RISKS.filter(item => testRuleSafe(item.safeRegex, combinedText));
+  const clichesFlagged = AI_SLOP_CLICHES.filter(item => testRuleSafe(item.regex, combinedText));
+  const safetyScore = Math.max(35, 100 - flagged.length * 22);
+  const originalityScore = Math.max(45, 100 - clichesFlagged.length * 16);
 
-  // 5. Overall Viral Readiness
-  const overall = Math.round(ctrScore * 0.28 + hookScore * 0.32 + pacingScore * 0.22 + safetyScore * 0.18);
+  // 6. Overall Viral Readiness
+  const overall = Math.round(
+    ctrScore * 0.24 +
+    hookScore * 0.26 +
+    retentionScore * 0.16 +
+    pacingScore * 0.14 +
+    safetyScore * 0.12 +
+    originalityScore * 0.08
+  );
 
   const tips = [];
-  if (title.length > 70) tips.push('Judul terlalu panjang (>70 karakter) — bisa terpotong di mobile US/UK. Ringkas ke 45–65 karakter.');
-  if (!/\d+/.test(title) && matchedPowerWords.length < 2) tips.push('Tambahkan angka spesifik atau power word ("Secret", "Quietly", "Why") untuk menaikkan CTR.');
-  if (hookScore < 75) tips.push('Perkuat Hook Scene 1 dengan pertanyaan pemicu rasa penasaran (Curiosity Gap) di 3 detik pertama.');
-  if (avgSceneSec > 10) tips.push('Durasi per scene terlalu lama (>10 detik). Pecah jadi scene 4–8 detik agar retensi penonton luar negeri tidak drop.');
-  if (scenes.length < 5) tips.push('Tambahkan minimal 5–8 scene untuk menciptakan ritme visual yang disukai algoritma.');
-  if (flagged.length > 0) tips.push(`Terdeteksi kata berisiko AdSense (Yellow Icon): ${flagged.map(f => f.word).join(', ')}.`);
-  if (tips.length === 0) tips.push('Struktur konten sudah sangat optimal untuk retensi audiens Tier-1 & lolos monetisasi penuh!');
+  if (title.length > 70) tips.push('Judul terlalu panjang (>70 karakter) — ringkas ke 45–65 karakter agar tidak terpotong di HP US/UK.');
+  if (!/\d+/.test(title) && matchedPowerWords.length < 2) tips.push('Tambahkan angka konkret atau power word ("Quietly", "Why", "Truth") untuk mendongkrak CTR.');
+  if (hookScore < 78) tips.push('Perkuat Hook 3 detik pertama dengan angka mengejutkan atau kontras langsung tanpa salam pembuka.');
+  if (retentionScore < 76) tips.push('Tambahkan jembatan open-loop di tengah narasi ("but here is the twist...") agar retensi tidak drop.');
+  if (avgSceneSec > 10) tips.push('Durasi rata-rata per scene >10 detik — idealnya 4–8 detik per potong visual agar penonton betah.');
+  if (clichesFlagged.length > 0) tips.push(`Terdeteksi klise AI (${clichesFlagged.map(c => c.phrase).join(', ')}) — bersihkan agar lolos aturan Authentic Content YouTube.`);
+  if (flagged.length > 0) tips.push(`Terdeteksi kata berisiko AdSense: ${flagged.map(f => f.word).join(', ')} — klik Auto-Amankan!`);
+  if (tips.length === 0) tips.push('Narasi tajam, bebas klise AI, aman aturan AdSense Green-Icon, & siap bersaing di pasar Tier-1!');
 
   return {
     overall,
     ctrScore,
     hookScore,
+    retentionScore,
     pacingScore,
     safetyScore,
+    originalityScore,
     wordCount,
     totalDuration: Math.round(totalDuration),
     avgSceneSec: Number(avgSceneSec.toFixed(1)),
     matchedPowerWords,
     flagged,
+    clichesFlagged,
     tips,
   };
 }
@@ -217,7 +292,7 @@ export function estimateMonetization(nicheId, marketCode, monthlyLongViews = 100
   const avgRpm = ((niche.rpmRange[0] + niche.rpmRange[1]) / 2) * market.rpmMultiplier;
   const longUsd = (monthlyLongViews / 1000) * avgRpm;
   const shortUsd = (monthlyShortViews / 1000) * (niche.shortsRpm * market.rpmMultiplier);
-  const affiliateUsd = longUsd * 0.35; // Typical overseas affiliate uplift
+  const affiliateUsd = longUsd * 0.35;
   const totalUsd = longUsd + shortUsd + affiliateUsd;
   const idrRate = 16000;
 
@@ -232,21 +307,22 @@ export function estimateMonetization(nicheId, marketCode, monthlyLongViews = 100
   };
 }
 
-// --- YPP & TikTok Anti-Rejection Monetization Compliance Audit ---
+// --- YPP 2026 & TikTok Anti-Rejection Monetization Compliance Audit ---
 export function auditMonetizationCompliance(project) {
   const scenes = project.scenes || [];
   const title = (project.seo?.selectedTitle || project.topic || '').trim();
   const desc = (project.seo?.description || '').trim();
   const fullNarration = scenes.map(s => s.narration || '').join(' ');
-  const combinedText = `${title} ${desc} ${fullNarration}`.toLowerCase();
+  const combinedText = `${title} ${desc} ${fullNarration}`;
 
-  const flaggedWords = DEMONETIZATION_RISKS.filter(item => item.safeRegex.test(combinedText));
+  const flaggedWords = DEMONETIZATION_RISKS.filter(item => testRuleSafe(item.safeRegex, combinedText));
+  const flaggedCliches = AI_SLOP_CLICHES.filter(item => testRuleSafe(item.regex, combinedText));
   const wordCount = fullNarration.split(/\s+/).filter(Boolean).length;
   const hasShield = project.monetizationShield !== false;
   const hasBrand = !!(project.channelHandle && project.channelHandle.trim().length >= 2);
   const hasVisualTransform = (project.colorGrade && project.colorGrade !== 'none') && project.filmGrain !== false;
   const hasCommentary = wordCount >= 45 && scenes.length >= 4;
-  const isCopyrightSafeAudio = !project.customBgmUrl; // Procedural BGM is 100% original copyright-free
+  const isCopyrightSafeAudio = !project.customBgmUrl;
   const isTitleClean = title.length >= 15 && title.length <= 95 && title !== title.toUpperCase();
 
   const checks = [
@@ -254,9 +330,25 @@ export function auditMonetizationCompliance(project) {
       name: 'Anti-Reused Content (Transformative Visual Filter)',
       pass: hasShield && hasVisualTransform,
       detail: hasShield && hasVisualTransform
-        ? 'LUT + Film Grain + Dynamic Framing + Light-Leak aktif (lolos filter reused footage)'
+        ? 'LUT + Film Grain + Dynamic Framing + Watermark aktif (aman dari filter reused footage)'
         : 'Aktifkan Filter Anti-Tolak Monetisasi & Color LUT agar tidak dianggap konten ulang',
+      weight: 20,
+    },
+    {
+      name: 'AdSense Green-Icon Policy (Bebas Pelanggaran & Klaim Terlarang)',
+      pass: flaggedWords.length === 0,
+      detail: flaggedWords.length === 0
+        ? 'Lolos 30+ aturan kebijakan AdSense (kekerasan, klaim finansial/medis, clickbait palsu)'
+        : `Terdeteksi ${flaggedWords.length} pemicu kebijakan: ${flaggedWords.map(f => f.word).join(', ')}`,
       weight: 24,
+    },
+    {
+      name: 'YouTube Authentic Content (Bebas Klise AI Mass-Produced)',
+      pass: flaggedCliches.length === 0 && hasCommentary,
+      detail: flaggedCliches.length === 0 && hasCommentary
+        ? `Narasi natural ${wordCount} kata di ${scenes.length} scene, 0 klise AI generik`
+        : `Bersihkan klise AI (${flaggedCliches.map(c => c.phrase).join(', ') || 'tambah narasi original'})`,
+      weight: 18,
     },
     {
       name: 'Identitas Brand Channel Asli (YPP Ownership Proof)',
@@ -264,31 +356,15 @@ export function auditMonetizationCompliance(project) {
       detail: hasShield && hasBrand
         ? `Watermark editorial "${project.channelHandle}" terpasang rapi`
         : 'Isi Nama Watermark Channel (@ChannelKamu) untuk bukti kepemilikan original',
-      weight: 16,
-    },
-    {
-      name: 'AdSense Safe Script & Judul (Bebas Ikon Kuning)',
-      pass: flaggedWords.length === 0,
-      detail: flaggedWords.length === 0
-        ? 'Tidak ada kata pemicu demonetisasi atau klaim finansial/kekerasan berisiko'
-        : `Terdeteksi ${flaggedWords.length} kata berisiko: ${flaggedWords.map(f => f.word).join(', ')} — klik Auto-Sanitasi!`,
-      weight: 24,
+      weight: 14,
     },
     {
       name: 'Audio 100% Bebas Klaim Hak Cipta (Content ID Safe)',
       pass: isCopyrightSafeAudio,
       detail: isCopyrightSafeAudio
         ? 'Procedural BGM original + B-Roll video di-mute otomatis + Broadcast Mastering'
-        : 'Memakai custom BGM — pastikan file musik upload bebas copyright/royalty-free',
-      weight: 16,
-    },
-    {
-      name: 'Kepadatan Narasi Editorial (Anti Low-Effort / Repetitious)',
-      pass: hasCommentary,
-      detail: hasCommentary
-        ? `${wordCount} kata narasi original di ${scenes.length} scene bervariasi`
-        : 'Tambahkan narasi minimal 45+ kata & 4+ scene agar tidak dianggap low-effort',
-      weight: 12,
+        : 'Memakai custom BGM — pastikan file musik bebas copyright/royalty-free',
+      weight: 14,
     },
     {
       name: 'Judul & Metadata Bebas Spam (Anti ALL-CAPS / Stuffing)',
@@ -296,20 +372,21 @@ export function auditMonetizationCompliance(project) {
       detail: isTitleClean
         ? 'Format judul natural & ramah algoritma YouTube'
         : 'Hindari judul ALL-CAPS penuh atau terlalu panjang (>95 karakter)',
-      weight: 8,
+      weight: 10,
     },
   ];
 
-  const score = checks.reduce((sum, c) => sum + (c.pass ? c.weight : Math.round(c.weight * 0.25)), 0);
+  const score = checks.reduce((sum, c) => sum + (c.pass ? c.weight : Math.round(c.weight * 0.2)), 0);
   return {
     score: Math.min(100, score),
-    readyForMonetization: score >= 85 && flaggedWords.length === 0,
+    readyForMonetization: score >= 88 && flaggedWords.length === 0 && flaggedCliches.length === 0,
     flaggedWords,
+    flaggedCliches,
     checks,
   };
 }
 
-// 1-Click Auto-Sanitizer to Clean Risky Words & Enable Full Monetization Shield
+// 1-Click Auto-Sanitizer (Cleans ALL Policy Triggers + Robotic AI Clichés + Enforces Visual Shield)
 export function sanitizeProjectForMonetization(project) {
   let fixesCount = 0;
 
@@ -317,12 +394,18 @@ export function sanitizeProjectForMonetization(project) {
     if (!str) return str;
     let out = str;
     for (const rule of DEMONETIZATION_RISKS) {
-      if (rule.safeRegex.test(out)) {
-        out = out.replace(rule.safeRegex, rule.fix);
+      if (testRuleSafe(rule.safeRegex, out)) {
+        out = out.replace(new RegExp(rule.safeRegex.source, 'gi'), rule.fix);
         fixesCount++;
       }
     }
-    return out;
+    for (const cliche of AI_SLOP_CLICHES) {
+      if (testRuleSafe(cliche.regex, out)) {
+        out = out.replace(new RegExp(cliche.regex.source, 'gi'), cliche.fix);
+        fixesCount++;
+      }
+    }
+    return out.replace(/\s{2,}/g, ' ').trim();
   };
 
   if (project.seo) {
@@ -334,8 +417,17 @@ export function sanitizeProjectForMonetization(project) {
       }
       project.seo.selectedTitle = t.slice(0, 95);
     }
+    if (Array.isArray(project.seo.titles)) {
+      project.seo.titles = project.seo.titles.map(item => ({
+        ...item,
+        text: cleanText(item.text || '').slice(0, 95),
+      }));
+    }
     if (project.seo.description) {
       project.seo.description = cleanText(project.seo.description);
+    }
+    if (project.seo.pinnedComment) {
+      project.seo.pinnedComment = cleanText(project.seo.pinnedComment);
     }
   }
 
@@ -344,7 +436,6 @@ export function sanitizeProjectForMonetization(project) {
     s.headline = cleanText(s.headline);
   }
 
-  // Enforce full visual & audio anti-rejection shield
   project.monetizationShield = true;
   if (!project.colorGrade || project.colorGrade === 'none') {
     project.colorGrade = 'natural-cinema';

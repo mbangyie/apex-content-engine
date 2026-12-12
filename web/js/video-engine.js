@@ -908,6 +908,24 @@ export class VideoStudioEngine {
     try { this.singleVideo?.pause(); } catch {}
   }
 
+  async acquireWakeLock() {
+    this.wakeLock = null;
+    try {
+      if ('wakeLock' in navigator) {
+        this.wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch {}
+  }
+
+  async releaseWakeLock() {
+    try {
+      if (this.wakeLock) {
+        await this.wakeLock.release();
+        this.wakeLock = null;
+      }
+    } catch {}
+  }
+
   async play() {
     if (this.isPlaying || this.isLoadingPlay || this.isRendering || this.totalDuration <= 0) return;
     pauseAllDomMedia();
@@ -1033,8 +1051,14 @@ export class VideoStudioEngine {
     // Reset our single reusable decoder cleanly and warm up Scene 0!
     this.pauseAllVideos();
     this.isRendering = true;
+    await this.acquireWakeLock();
     onProgress(2, 0, this.totalDuration);
 
+    let renderAudioCtx = null;
+    let combinedStream = null;
+    let sources = [];
+
+    try {
     const firstScene = this.activeScenes[0];
     if (firstScene?.mediaType === 'video' && firstScene.mediaUrl) {
       const ready = await this.waitSingleVideoReady(firstScene.mediaUrl, 5000);
@@ -1047,7 +1071,7 @@ export class VideoStudioEngine {
       }
     }
 
-    const renderAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    renderAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const mediaDest = renderAudioCtx.createMediaStreamDestination();
 
     // CRITICAL ANTI-STUTTER AUDIO FIX:
@@ -1076,7 +1100,7 @@ export class VideoStudioEngine {
     const targetBitrate = quality === 'eco' ? 2200000 : (quality === 'hd' ? 5000000 : 8500000);
 
     const canvasStream = this.canvas.captureStream(targetFps);
-    const combinedStream = new MediaStream([
+    combinedStream = new MediaStream([
       ...canvasStream.getVideoTracks(),
       ...mediaDest.stream.getAudioTracks(),
     ]);
@@ -1115,7 +1139,6 @@ export class VideoStudioEngine {
     await new Promise(r => setTimeout(r, 120));
 
     const baseTime = renderAudioCtx.currentTime + 0.06;
-    let sources = [];
     if (preMixedMasterBuf) {
       const masterSrc = renderAudioCtx.createBufferSource();
       masterSrc.buffer = preMixedMasterBuf;
@@ -1175,15 +1198,17 @@ export class VideoStudioEngine {
 
     const finalOutput = await donePromise;
 
-    sources.forEach(s => { try { s.stop(); } catch {} });
-    combinedStream.getTracks().forEach(tr => { try { tr.stop(); } catch {} });
-    this.pauseAllVideos();
-    try { await renderAudioCtx.close(); } catch {}
-    this.isRendering = false;
-
     if (!finalOutput?.blob || finalOutput.blob.size < 4096) {
-      throw new Error('Hasil render video kosong (0 byte). Pastikan jendela browser tetap terbuka saat merender lalu klik Render lagi.');
+      throw new Error('Hasil render video kosong (0 byte). Pastikan layar tetap menyala saat merender lalu klik Render lagi.');
     }
     return finalOutput;
+    } finally {
+      sources.forEach(s => { try { s.stop(); } catch {} });
+      if (combinedStream) combinedStream.getTracks().forEach(tr => { try { tr.stop(); } catch {} });
+      this.pauseAllVideos();
+      if (renderAudioCtx) { try { await renderAudioCtx.close(); } catch {} }
+      await this.releaseWakeLock();
+      this.isRendering = false;
+    }
   }
 }

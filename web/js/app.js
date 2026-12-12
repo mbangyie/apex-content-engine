@@ -2,17 +2,25 @@
 import {
   HIGH_RPM_NICHES,
   TARGET_MARKETS,
+  analyzeAlgorithmScore,
   auditMonetizationCompliance,
   sanitizeProjectForMonetization,
 } from './niches.js';
 import {
   fetchOverseasTrends,
+  scoreTrendOpportunities,
+  transformTrendIntoViralAngle,
+  aiPolishNarrativeForPolicyAndRetention,
+  fetchTopChannelWinners,
+  analyzeCompetitorVideo,
   generateFullContentBlueprint,
   fetchSceneVisual,
   batchAnalyzeBrollVision,
+  translateProjectToLanguage,
 } from './ai-engine.js';
 import {
   BGM_STYLES,
+  DUBBING_LANGUAGES,
   ELEVENLABS_VOICES,
   OPENAI_VOICES,
   synthesizeVoiceover,
@@ -38,7 +46,55 @@ const SETTINGS_KEY = 'apex_content_engine_settings_v2';
 const USED_TOPICS_KEY = 'apex_used_topics_history_v1';
 const CLOUD_YT_CLIENT_KEY = 'apex_cloud_yt_client_id_v1';
 const CLOUD_YT_TOKEN_KEY = 'apex_cloud_yt_token_v1';
+const PENDING_UPLOAD_KEY = 'apex_pending_yt_upload_id_v1';
 const MOBILE_VISION_KEY = 'apex_mobile_broll_vision_v1';
+
+// Persistent IndexedDB for Rendered Video & Thumbnail Blobs (Survives Mobile OAuth Redirect & Refresh!)
+const MEDIA_IDB_NAME = 'apex_rendered_media_db';
+function openMediaIdb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(MEDIA_IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains('blobs')) {
+        req.result.createObjectStore('blobs');
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveQueueMediaToIdb(queueId, pack) {
+  try {
+    const db = await openMediaIdb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('blobs', 'readwrite');
+      tx.objectStore('blobs').put(pack, queueId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (e) { console.warn('IndexedDB save skip:', e); }
+}
+
+async function loadQueueMediaFromIdb(queueId) {
+  try {
+    const db = await openMediaIdb();
+    return await new Promise(resolve => {
+      const tx = db.transaction('blobs', 'readonly');
+      const r = tx.objectStore('blobs').get(queueId);
+      r.onsuccess = () => resolve(r.result || null);
+      r.onerror = () => resolve(null);
+    });
+  } catch { return null; }
+}
+
+async function deleteQueueMediaFromIdb(queueId) {
+  try {
+    const db = await openMediaIdb();
+    const tx = db.transaction('blobs', 'readwrite');
+    tx.objectStore('blobs').delete(queueId);
+  } catch {}
+}
 
 function loadCloudYtToken() {
   try {
@@ -86,8 +142,8 @@ const videoEngine = new VideoStudioEngine($('videoCanvas'));
 
 function loadSettings() {
   const defaults = {
-    aiProvider: 'local',
-    aiModel: 'gemini-3.5-flash-lite',
+    aiProvider: 'gemini',
+    aiModel: 'gemini-2.5-flash',
     aiApiKey: '',
     ttsProvider: 'multilang',
     localVoice: '',
@@ -103,8 +159,8 @@ function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     const merged = raw ? { ...defaults, ...JSON.parse(raw) } : defaults;
-    if (merged.aiProvider === 'gemini' && (!merged.aiModel || merged.aiModel === 'gemini-2.5-flash')) {
-      merged.aiModel = 'gemini-3.5-flash-lite';
+    if (merged.aiProvider === 'gemini' && (!merged.aiModel || merged.aiModel.includes('3.5') || merged.aiModel.includes('3.0'))) {
+      merged.aiModel = 'gemini-2.5-flash';
     }
     if (!['ai-match', 'veo', 'broll-first'].includes(merged.visualProvider)) {
       merged.visualProvider = 'ai-match';
@@ -127,10 +183,20 @@ function saveSettingsToStorage() {
   }
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 3500) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function syncSettingsWithLocalDisk() {
   if (!state.serverOnline || state.runtimeMode !== 'local') return;
   try {
-    const res = await fetch('/api/settings');
+    const res = await fetchWithTimeout('/api/settings', {}, 3000);
     if (!res.ok) return;
     const diskSettings = await res.json();
     const hasDiskKey = diskSettings && typeof diskSettings === 'object' && Object.keys(diskSettings).length > 0;
@@ -149,6 +215,8 @@ async function syncSettingsWithLocalDisk() {
 }
 
 function detectOptimalRenderQuality() {
+  const isMobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '');
+  if (isMobile) return 'eco';   // Hemat RAM HP & cegah browser crash saat render!
   const cores = navigator.hardwareConcurrency || 4;
   if (cores >= 8) return 'fhd'; // 8+ threads (Core i5/i7, Ryzen 5/7) -> Full HD 1080p 30fps!
   if (cores >= 5) return 'hd';  // 6 threads -> HD 720p 24fps!
@@ -193,6 +261,7 @@ function createDefaultProject() {
       bgImageUrl: '',
     },
     source: 'Smart Local Engine',
+    algorithmAudit: null,
     strategy: {},
     scenes: [],
     seo: {
@@ -509,13 +578,97 @@ async function runBrollVisionAnalyzer() {
   toast(`🧠 Selesai! ${summary.doneCount}/${summary.total} klip kini dipahami isi adegannya oleh Gemini Vision (+${summary.newlyAnalyzed} baru)!`);
 }
 
+// --- Algorithm Telemetry & Competitor Viral Cloner (Tab 1) ---
+function injectAlgorithmTelemetryCard() {
+  const tabRobot = $('tab-robot');
+  if (!tabRobot || $('algoBrainCard')) return;
+  const card = document.createElement('div');
+  card.id = 'algoBrainCard';
+  card.className = 'card';
+  card.style.borderColor = 'rgba(6, 182, 212, 0.35)';
+  card.innerHTML = `
+    <div class="card-header spread">
+      <div>
+        <h3>🧠 Otak Algoritma Target Luar Negeri (Tier-1 CTR & Retensi)</h3>
+        <p id="algoStrategySub">Audit otomatis hook 3 detik pertama, CTR judul, ritme visual, & keamanan YPP</p>
+      </div>
+      <span class="badge badge-cyan" id="algoOverallBadge">Skor Viral: --/100</span>
+    </div>
+    <div class="form-grid-4" id="algoMetricsRow" style="margin-bottom:12px;">
+      <div class="mini-score-card"><div class="mini-score-row"><span>🎯 Title CTR</span><strong id="algoCtrVal">--</strong></div></div>
+      <div class="mini-score-card"><div class="mini-score-row"><span>🪝 Hook 3 Detik</span><strong id="algoHookVal">--</strong></div></div>
+      <div class="mini-score-card"><div class="mini-score-row"><span>🧲 Retensi Loop</span><strong id="algoPaceVal">--</strong></div></div>
+      <div class="mini-score-card"><div class="mini-score-row"><span>🛡️ Policy & Anti-AI</span><strong id="algoSafeVal">--</strong></div></div>
+    </div>
+    <div class="quick-actions-row" style="margin-bottom:10px;">
+      <label class="checkbox-pill" style="border-color: rgba(6, 182, 212, 0.4);">
+        <input type="checkbox" id="chkVisionVerifyInternet" checked />
+        <span>👁️ Verifikasi Video Internet dengan <strong>AI Vision</strong> (tolak klip meleset & otomatis simpan indeks)</span>
+      </label>
+    </div>
+    <div class="input-group">
+      <input type="text" id="competitorUrlInput" placeholder="🕵️ Tempel link video YouTube kompetitor viral untuk dibedah & dikloning sudut pandangnya..." />
+      <button class="btn btn-secondary" id="btnCloneCompetitor">🕵️ Bedah & Kloning</button>
+    </div>
+    <div id="algoTipsBox" class="hint-text" style="margin-top:8px;"></div>
+  `;
+  tabRobot.appendChild(card);
+
+  $('btnCloneCompetitor').addEventListener('click', async () => {
+    const url = $('competitorUrlInput').value.trim();
+    if (!url) { toast('Tempel link video YouTube kompetitor terlebih dulu.'); return; }
+    $('btnCloneCompetitor').disabled = true;
+    $('btnCloneCompetitor').textContent = '⏳ Membedah...';
+    try {
+      const res = await analyzeCompetitorVideo(url, state.settings);
+      state.project.topic = res.counterTopic;
+      state.project.name = res.counterTopic.slice(0, 44);
+      $('topicInput').value = res.counterTopic;
+      $('projectTitleInput').value = state.project.name;
+      if (res.estimatedFormat === '9:16') $('outputModeSelect').value = 'shorts';
+      $('algoTipsBox').innerHTML = `✅ <strong>Formula Kompetitor:</strong> ${res.detectedFormula} — ${res.recommendedAngle}`;
+      toast('🕵️ Video kompetitor berhasil dibedah! Topik tandingan siap dijalankan.');
+    } catch (err) {
+      toast(`Gagal bedah kompetitor: ${err.message}`);
+    } finally {
+      $('btnCloneCompetitor').disabled = false;
+      $('btnCloneCompetitor').textContent = '🕵️ Bedah & Kloning';
+    }
+  });
+}
+
+function updateAlgorithmTelemetryUI() {
+  const audit = state.project.algorithmAudit || analyzeAlgorithmScore(state.project);
+  state.project.algorithmAudit = audit;
+  if ($('algoOverallBadge')) {
+    $('algoOverallBadge').className = audit.overall >= 85 ? 'badge badge-green' : 'badge badge-gold';
+    $('algoOverallBadge').textContent = `Skor Viral: ${audit.overall}/100${audit.autoRefined ? ' ✨ Auto-Refined' : ''}`;
+    $('algoCtrVal').textContent = `${audit.ctrScore}/100`;
+    $('algoHookVal').textContent = `${audit.hookScore}/100`;
+    $('algoPaceVal').textContent = `${audit.retentionScore ?? audit.pacingScore}/100`;
+    const policyCombined = Math.round(((audit.safetyScore || 100) + (audit.originalityScore ?? 100)) / 2);
+    $('algoSafeVal').textContent = `${policyCombined}/100`;
+    $('algoTipsBox').innerHTML = (audit.tips || []).map(t => `• ${t}`).join('<br/>');
+  }
+}
+
 // --- Server & YouTube Status ---
 async function checkServerHealth() {
   const pill = $('serverStatusPill');
+  if (window.location.protocol === 'file:') {
+    pill.innerHTML = `<span class="dot offline"></span><span>Buka via Start-ApexEngine.bat</span>`;
+    $('sidebarYtPill').innerHTML = `<span class="dot offline"></span><span>Jangan buka file://</span>`;
+    $('runtimeModeText').textContent = 'Jangan klik langsung index.html! Jalankan Start-ApexEngine.bat.';
+    return;
+  }
   try {
-    const res = await fetch('/api/health');
+    const res = await fetchWithTimeout('/api/health', { cache: 'no-store' }, 3500);
     if (!res.ok) throw new Error('offline');
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) throw new Error('non-json');
     const data = await res.json();
+    if (!data || !data.ok) throw new Error('invalid');
+
     state.serverOnline = true;
     state.runtimeMode = data.mode === 'cloud' ? 'cloud' : 'local';
     state.localVoices = data.voices || [];
@@ -530,7 +683,7 @@ async function checkServerHealth() {
     }
 
     const label = state.runtimeMode === 'cloud'
-      ? `Cloud Online (${data.region || 'Netlify'})`
+      ? `Cloud Online (${data.region || 'Pages'})`
       : `Local PC Engine (${state.localVoices.length} Voices)`;
     pill.innerHTML = `<span class="dot online"></span><span>${label}</span>`;
     $('runtimeModeText').textContent = state.runtimeMode === 'cloud'
@@ -538,13 +691,24 @@ async function checkServerHealth() {
       : `Local PC Engine Active — ${data.engine}`;
 
     hydrateSettingsUI();
-    loadExportsLibrary();
-    refreshYouTubeStatus();
-    loadBrollVisionIndex();
+    // Prioritaskan cek YouTube DULU sebelum scan disk exports/ & broll/ agar tidak ngantre!
+    await refreshYouTubeStatus();
+    setTimeout(() => {
+      loadExportsLibrary();
+      loadBrollVisionIndex();
+    }, 150);
   } catch {
     state.serverOnline = false;
-    pill.innerHTML = `<span class="dot offline"></span><span>API Offline</span>`;
-    $('runtimeModeText').textContent = 'Jalankan Start-ApexEngine.bat untuk mode Lokal PC.';
+    state.runtimeMode = 'cloud';
+    if (state.settings.ttsProvider === 'local') state.settings.ttsProvider = 'multilang';
+    pill.innerHTML = `<span class="dot online"></span><span>Browser Cloud Mode</span>`;
+    $('runtimeModeText').textContent = 'Mode Browser / HP Mandiri Aktif';
+    hydrateSettingsUI();
+    await refreshYouTubeStatus();
+    setTimeout(() => {
+      loadExportsLibrary();
+      loadBrollVisionIndex();
+    }, 150);
   }
 }
 
@@ -560,9 +724,9 @@ async function handleCloudYouTubeOAuthReturn() {
   let channelTitle = 'YouTube Channel';
   let channelId = '';
   try {
-    const chRes = await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', {
+    const chRes = await fetchWithTimeout('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', {
       headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    }, 5000);
     if (chRes.ok) {
       const chData = await chRes.json();
       const item = chData?.items?.[0];
@@ -622,7 +786,8 @@ async function refreshYouTubeStatus() {
     return;
   }
   try {
-    const res = await fetch('/api/youtube/status');
+    const res = await fetchWithTimeout('/api/youtube/status', { cache: 'no-store' }, 3500);
+    if (!res.ok) throw new Error('yt status error');
     const data = await res.json();
     state.youtube = data;
     if (data.redirectUri) $('ytRedirectUriInput').value = data.redirectUri;
@@ -650,7 +815,11 @@ async function refreshYouTubeStatus() {
       $('btnDisconnectYouTube').classList.add('hidden');
       sidePill.innerHTML = `<span class="dot offline"></span><span>YT: Belum Terhubung</span>`;
     }
-  } catch {}
+  } catch {
+    badge.className = 'badge badge-cyan';
+    badge.textContent = '⚪ Gagal Cek (Cek Server)';
+    sidePill.innerHTML = `<span class="dot offline"></span><span>YT: Offline</span>`;
+  }
 }
 
 function populateDropdowns() {
@@ -669,14 +838,21 @@ function populateDropdowns() {
   $('bgmStyleSelect').innerHTML = BGM_STYLES.map(
     b => `<option value="${b.id}">${b.name}</option>`
   ).join('');
+  if ($('dubLangSelect')) {
+    $('dubLangSelect').innerHTML = DUBBING_LANGUAGES.map(
+      l => `<option value="${l.code}">${l.name}</option>`
+    ).join('');
+  }
 
   renderQuickIdeas(HIGH_RPM_NICHES.flatMap(n => n.sampleTopics.map(t => ({ topic: t, nicheId: n.id }))));
 }
 
 function renderQuickIdeas(items) {
-  $('quickIdeasGrid').innerHTML = items.map(item => `
-    <button class="trend-chip" data-niche="${item.nicheId || state.project.nicheId}" data-topic="${item.topic.replace(/"/g, '&quot;')}">${item.isNews ? '📰' : '⚡'} ${item.topic}</button>
-  `).join('');
+  $('quickIdeasGrid').innerHTML = items.map(item => {
+    const scoreTag = item.score ? `[${item.score}] ` : '';
+    const icon = item.badge ? item.badge : (item.isNews ? '📰' : '⚡');
+    return `<button class="trend-chip" data-niche="${item.nicheId || state.project.nicheId}" data-topic="${item.topic.replace(/"/g, '&quot;')}">${scoreTag}${icon} • ${item.topic}</button>`;
+  }).join('');
 
   $('quickIdeasGrid').querySelectorAll('.trend-chip').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -741,47 +917,51 @@ function rebuildChaptersInDescription() {
 }
 
 // --- AUTONOMOUS ROBOT MASTER PIPELINE (Anti-Repetition + Live Breaking News RSS!) ---
-async function pickLiveViralTopicForNiche() {
-  const used = new Set(loadUsedTopics());
+async function pickLiveViralTopicForNiche(transformAngle = true) {
+  const usedList = loadUsedTopics();
+  const used = new Set(usedList);
   const niche = HIGH_RPM_NICHES.find(n => n.id === $('nicheSelect').value) || HIGH_RPM_NICHES[0];
+  const marketCode = $('marketSelect').value || 'US';
   const baseKeyword = niche.name.split(/[&,]/)[0].trim();
   const seedVariants = [
-    baseKeyword + ' 2026',
-    'best ' + baseKeyword,
-    'how ' + baseKeyword,
-    'why ' + baseKeyword,
+    `${baseKeyword} 2026`,
+    `best ${baseKeyword}`,
+    `how ${baseKeyword}`,
+    `why ${baseKeyword}`,
   ];
   const chosenSeed = seedVariants[Math.floor(Math.random() * seedVariants.length)];
   try {
-    const data = await fetchOverseasTrends(chosenSeed, $('marketSelect').value);
+    const data = await fetchOverseasTrends(chosenSeed, marketCode);
     const newsList = Array.isArray(data.breakingNews) ? data.breakingNews : [];
-    const freshNews = newsList.filter(n => n.title && n.title.length >= 18 && n.title.length <= 92 && !used.has(n.title.trim().toLowerCase()));
-    const freshSearch = (data.all || [])
-      .filter(s => s.length >= 16 && !used.has(s.trim().toLowerCase()));
+    const ranked = scoreTrendOpportunities(data, niche.id, usedList);
 
-    // Render combined live chips: Breaking News (📰) + YouTube Search Trends (⚡)
-    const chips = [
-      ...freshNews.slice(0, 6).map(n => ({ topic: n.title, nicheId: niche.id, isNews: true })),
-      ...freshSearch.slice(0, 8).map(t => ({ topic: t.replace(/\b\w/g, c => c.toUpperCase()), nicheId: niche.id, isNews: false })),
-    ];
-    if (chips.length > 0) renderQuickIdeas(chips);
+    if (ranked.length > 0) {
+      renderQuickIdeas(ranked.slice(0, 14));
+      // Pilih dari 3 tren dengan skor peluang RPM & viralitas tertinggi!
+      const topPick = ranked[Math.floor(Math.random() * Math.min(3, ranked.length))];
+      let finalTopic = topPick.topic;
+      let angleReason = '';
 
-    // 75% Real Breaking News Story (ultra-timely today's US news!) vs 25% High-Demand YouTube Search Trend
-    if (freshNews.length > 0 && (Math.random() < 0.75 || freshSearch.length === 0)) {
-      const pickedNews = freshNews[Math.floor(Math.random() * Math.min(6, freshNews.length))];
-      return { topic: pickedNews.title, newsContext: newsList.slice(0, 6), fromNews: true, sourceName: pickedNews.source || 'US Breaking News' };
-    }
-    if (freshSearch.length > 0) {
-      const picked = freshSearch[Math.floor(Math.random() * Math.min(10, freshSearch.length))];
-      const formatted = picked.replace(/\b\w/g, c => c.toUpperCase());
-      return { topic: formatted, newsContext: newsList.slice(0, 6), fromNews: false };
-    }
-    if (newsList.length > 0) {
-      return { topic: newsList[0].title, newsContext: newsList.slice(0, 6), fromNews: true, sourceName: newsList[0].source || 'US Breaking News' };
+      if (transformAngle && state.settings.aiApiKey?.trim()) {
+        const angled = await transformTrendIntoViralAngle(topPick.topic, niche.id, marketCode, newsList, state.settings);
+        if (angled?.viralTopic) {
+          finalTopic = angled.viralTopic;
+          angleReason = angled.angleReason || '';
+        }
+      }
+
+      return {
+        topic: finalTopic,
+        rawTrend: topPick.topic,
+        trendScore: topPick.score,
+        angleReason,
+        newsContext: newsList.slice(0, 6),
+        fromNews: topPick.isNews,
+        sourceName: topPick.sourceName || topPick.badge,
+      };
     }
   } catch {}
 
-  // Fallback: prioritize unused topics in the SELECTED niche first, then other niches
   const nicheFresh = niche.sampleTopics.filter(t => !used.has(t.trim().toLowerCase()));
   const allSamples = HIGH_RPM_NICHES.flatMap(n => n.sampleTopics).filter(t => !used.has(t.trim().toLowerCase()));
   const pool = nicheFresh.length > 0 ? nicheFresh : (allSamples.length > 0 ? allSamples : niche.sampleTopics);
@@ -822,9 +1002,21 @@ async function runFullRobot(autoRenderAndUpload = true) {
       toast(`📰 ${liveNewsContext.length} berita aktual minggu ini disuntikkan ke narasi AI!`);
     }
 
-    // STAGE 1: Script & SEO AI (Grounded in Live Breaking News!)
-    setRobotStage('st-script', 'running', 'Menulis Script AI...');
-    showBanner('🤖 1/5 • Menulis Script Retensi Tinggi & Fakta Aktual...', state.project.topic, 15);
+    // Channel Feedback Loop: ambil pola 5 video terlaris dari channel sendiri
+    let topWinners = [];
+    if (state.runtimeMode === 'local' && state.youtube.connected) {
+      try {
+        const wRes = await fetch('/api/youtube/winners');
+        if (wRes.ok) topWinners = (await wRes.json()).titles || [];
+      } catch {}
+    } else {
+      const ytTok = loadCloudYtToken();
+      if (ytTok?.accessToken) topWinners = await fetchTopChannelWinners(ytTok.accessToken);
+    }
+
+    // STAGE 1: Script, Hook Audit & SEO AI (Grounded in Live Breaking News + Channel Winners!)
+    setRobotStage('st-script', 'running', 'Menulis & Audit Hook...');
+    showBanner('🤖 1/5 • Otak Algoritma Menulis Script & Mengaudit Hook 3 Detik...', state.project.topic, 15);
     const blueprint = await generateFullContentBlueprint({
       topic: state.project.topic,
       nicheId: state.project.nicheId,
@@ -833,10 +1025,12 @@ async function runFullRobot(autoRenderAndUpload = true) {
       sceneCount: state.project.sceneCount,
       tone: state.project.tone,
       newsContext: liveNewsContext,
+      topWinners,
     }, state.settings);
 
     state.project.language = 'en';
     state.project.source = blueprint.source;
+    state.project.algorithmAudit = blueprint.algorithmAudit || null;
     if (blueprint.warning) toast(`⚠️ ${blueprint.warning}`);
     state.project.strategy = blueprint.strategy;
     state.project.scenes = blueprint.scenes;
@@ -849,7 +1043,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
     };
     const nicheObj = HIGH_RPM_NICHES.find(n => n.id === state.project.nicheId);
     if (nicheObj) state.project.bgmStyle = nicheObj.bgmStyle;
-    setRobotStage('st-script', 'done', `${blueprint.scenes.length} Scene Siap`);
+    setRobotStage('st-script', 'done', `${blueprint.scenes.length} Scene • Skor ${blueprint.algorithmAudit?.overall || 90}/100`);
 
     // STAGE 2 & 3: Parallel Voiceover + Realistic Visuals/B-Roll
     const scenes = state.project.scenes;
@@ -900,8 +1094,10 @@ async function runFullRobot(autoRenderAndUpload = true) {
         if (useLocalClip) {
           sc.mediaUrl = useLocalClip.url;
           sc.mediaType = useLocalClip.type;
+          sc.mediaSource = state.brollVisionIndex?.[useLocalClip.url]?.sceneSummary ? '🧠 Vision B-Roll' : '🎥 Local B-Roll';
         } else {
-          const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer });
+          const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
+          const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, verifyWithVision: wantVisionVerify });
           if (vis.warning && !veoWarnShown) {
             veoWarnShown = true;
             toast(`💡 ${vis.warning}`);
@@ -910,6 +1106,13 @@ async function runFullRobot(autoRenderAndUpload = true) {
           if (vis.url) {
             sc.mediaUrl = vis.url;
             sc.mediaType = vis.type;
+            sc.mediaSource = vis.source || '';
+            if (vis.visionInfo) {
+              state.brollVisionIndex[vis.url] = vis.visionInfo;
+              if (vis.downloadedToBroll) {
+                saveBrollVisionPatch({ [vis.url]: vis.visionInfo }).catch(() => {});
+              }
+            }
             if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url;
           }
         }
@@ -1023,12 +1226,18 @@ async function executeRender(mode, autoUploadIfStandalone = true) {
       srtFilename,
       stage: 'ready_to_upload',
     });
-    // Keep binary Blobs in memory so HP/Cloud mode can upload straight to YouTube without server disk!
-    state.cloudBlobs.set(entry.id, {
+    // Persist binary Blobs into BOTH RAM & IndexedDB so Mobile OAuth Redirect / Reload NEVER loses rendered videos!
+    const mediaPack = {
       videoBlob: result.blob,
       thumbBlob: renderedThumbBlob,
       mimeType: result.mimeType || 'video/webm',
-    });
+    };
+    state.cloudBlobs.set(entry.id, mediaPack);
+    await saveQueueMediaToIdb(entry.id, mediaPack);
+
+    // Free decoded image/poster caches right after render to keep phone RAM light
+    videoEngine.imageCache.clear();
+    videoEngine.videoPosterCache.clear();
 
     state.lastRenderedBundle = entry;
     $('renderGoldenTimeInfo').innerHTML = `⏰ <strong>Waktu Emas (${entry.market}):</strong> ${entry.dateStr} • ${entry.timeWib} • <strong>${videoEngine.totalDuration.toFixed(1)}s</strong>`;
@@ -1058,7 +1267,8 @@ async function uploadQueueItemToYouTube(itemId) {
   const item = items.find(x => x.id === itemId);
   if (!item || !item.folder || !item.videoFilename) return;
   if (!state.youtube.connected) {
-    toast('Hubungkan Channel YouTube dulu di Tab 3!');
+    sessionStorage.setItem(PENDING_UPLOAD_KEY, itemId);
+    toast('Hubungkan Channel YouTube dulu di Tab 3 — setelah login, upload otomatis lanjut!');
     switchTab('upload');
     return;
   }
@@ -1069,8 +1279,11 @@ async function uploadQueueItemToYouTube(itemId) {
 
   try {
     let publishIso = item.publishAtIso;
-    if (!publishIso || new Date(publishIso).getTime() < Date.now() + 15 * 60 * 1000) {
-      const fresh = computeNextGoldenPrimeSlot(item.market || 'US', items, 2);
+    // v5.5: Always lock the EARLIEST free Golden Time of the target market at the moment of upload
+    // (DST-aware local clock), unless the user picked a manual slot that is still valid.
+    const manualStillValid = item.manualSlot && publishIso && new Date(publishIso).getTime() >= Date.now() + 20 * 60 * 1000;
+    if (!manualStillValid) {
+      const fresh = computeNextGoldenPrimeSlot(item.market || 'US', items, 1, item.id);
       publishIso = fresh.publishAtIso;
       item.publishAtIso = publishIso;
       item.dateStr = fresh.dateStr;
@@ -1083,12 +1296,17 @@ async function uploadQueueItemToYouTube(itemId) {
       // DIRECT CLOUD / HP RESUMABLE UPLOAD STRAIGHT TO YOUTUBE DATA API v3!
       const tok = loadCloudYtToken();
       if (!tok?.accessToken) {
+        sessionStorage.setItem(PENDING_UPLOAD_KEY, itemId);
         await refreshYouTubeStatus();
-        throw new Error('Sesi login YouTube HP habis (60 menit). Klik "Hubungkan YouTube dari HP" di Tab 3 lalu coba lagi.');
+        throw new Error('Sesi login YouTube HP habis (60 menit). Klik "Hubungkan YouTube dari HP" di Tab 3 — setelah login, upload otomatis lanjut!');
       }
-      const mediaPack = state.cloudBlobs.get(item.id);
+      let mediaPack = state.cloudBlobs.get(item.id);
       if (!mediaPack?.videoBlob) {
-        throw new Error('File video belum ada di memori HP (karena halaman sempat di-refresh). Silakan klik Render ulang lalu langsung Upload.');
+        mediaPack = await loadQueueMediaFromIdb(item.id);
+        if (mediaPack?.videoBlob) state.cloudBlobs.set(item.id, mediaPack);
+      }
+      if (!mediaPack?.videoBlob) {
+        throw new Error('File video tidak ditemukan di IndexedDB HP. Silakan klik Render ulang lalu Upload.');
       }
 
       const snippet = {
@@ -1187,10 +1405,35 @@ async function uploadQueueItemToYouTube(itemId) {
         } catch {}
       }
 
+      // Step 4: Auto-Post Pinned Comment Pancingan Interaksi
+      if (item.pinnedComment) {
+        try {
+          await fetch('https://www.googleapis.com/youtube/v3/commentThreads?part=snippet', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tok.accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              snippet: {
+                videoId: putJson.id,
+                topLevelComment: { snippet: { textOriginal: item.pinnedComment } },
+              },
+            }),
+          });
+        } catch {}
+      }
+
+      // Bersihkan blob dari RAM & IndexedDB setelah upload berhasil
+      state.cloudBlobs.delete(item.id);
+      await deleteQueueMediaFromIdb(item.id);
+
       uploadData = {
         ok: true,
         videoId: putJson.id,
         studioUrl: `https://studio.youtube.com/video/${putJson.id}/edit`,
+        ytConfirmedPublishAt: putJson?.status?.publishAt || null,
+        ytPrivacyStatus: putJson?.status?.privacyStatus || null,
       };
     } else {
       const res = await fetch('/api/youtube/upload', {
@@ -1203,7 +1446,8 @@ async function uploadQueueItemToYouTube(itemId) {
           title: item.title,
           description: item.description || '',
           tags: item.tags || [],
-          language: 'en',
+          pinnedComment: item.pinnedComment || '',
+          language: item.language || 'en',
           publishAtIso: publishIso,
           categoryId: '22',
         }),
@@ -1216,9 +1460,14 @@ async function uploadQueueItemToYouTube(itemId) {
     item.stage = 'scheduled_on_youtube';
     item.youtubeVideoId = uploadData.videoId;
     item.youtubeStudioUrl = uploadData.studioUrl;
+    item.ytConfirmedPublishAt = uploadData.ytConfirmedPublishAt || null;
     saveScheduleQueue(items);
     renderScheduleQueue();
-    toast(`✅ Terupload & Terjadwal di YouTube (${item.dateStr} ${item.timeWib})!`);
+    if (uploadData.ytConfirmedPublishAt) {
+      toast(`✅ YouTube MENGKONFIRMASI jadwal tayang: ${item.dateStr} ${item.timeWib}`);
+    } else {
+      toast(`⚠️ Video terupload (${item.dateStr} ${item.timeWib}), tapi YouTube tidak mengembalikan jadwal publishAt. Cek di YouTube Studio > Konten.`);
+    }
   } catch (err) {
     item.stage = 'ready_to_upload';
     saveScheduleQueue(items);
@@ -1227,11 +1476,22 @@ async function uploadQueueItemToYouTube(itemId) {
   }
 }
 
-async function runBatchAutoUploadQueue() {
-  if (!state.youtube.connected) { toast('Hubungkan YouTube dulu di atas.'); return; }
-  const ready = loadScheduleQueue().filter(i => i.stage === 'ready_to_upload' && i.videoFilename && i.folder);
-  if (ready.length === 0) { toast('Semua video sudah terupload.'); return; }
-  for (const item of ready) await uploadQueueItemToYouTube(item.id);
+let batchUploadInFlight = false;
+async function runBatchAutoUploadQueue(silentIfEmpty = false) {
+  if (batchUploadInFlight) return;
+  if (!state.youtube.connected) { if (!silentIfEmpty) toast('Hubungkan YouTube dulu di atas.'); return; }
+  const ready = loadScheduleQueue().filter(i =>
+    i.stage === 'ready_to_upload'
+    && i.videoFilename
+    && i.folder
+  );
+  if (ready.length === 0) { if (!silentIfEmpty) toast('Semua video sudah terupload.'); return; }
+  batchUploadInFlight = true;
+  try {
+    for (const item of ready) await uploadQueueItemToYouTube(item.id);
+  } finally {
+    batchUploadInFlight = false;
+  }
 }
 
 // --- Render All Views ---
@@ -1254,9 +1514,28 @@ function renderAllViews() {
 
   $('selectedTitleInput').value = state.project.seo?.selectedTitle || state.project.topic;
   $('seoDescriptionInput').value = state.project.seo?.description || '';
+  if ($('pinnedCommentInput')) $('pinnedCommentInput').value = state.project.seo?.pinnedComment || '';
+  if ($('abTitlesContainer')) {
+    const abList = state.project.seo?.titles || [];
+    $('abTitlesContainer').innerHTML = abList.map((t, idx) => `
+      <button class="trend-chip btn-pick-ab" data-title="${String(t.text || '').replace(/"/g, '&quot;')}">
+        <strong>#${idx + 1} (${t.ctrScore || 90}%)</strong> ${t.text}
+      </button>
+    `).join('');
+    $('abTitlesContainer').querySelectorAll('.btn-pick-ab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.project.seo.selectedTitle = btn.dataset.title;
+        $('selectedTitleInput').value = btn.dataset.title;
+        renderVideoSummary();
+        updateAlgorithmTelemetryUI();
+        toast('✅ Judul viral diterapkan!');
+      });
+    });
+  }
   $('thumbHeadlineInput').value = state.project.thumbnail?.headline || '';
   $('thumbSubtextInput').value = state.project.thumbnail?.subtext || '';
 
+  updateAlgorithmTelemetryUI();
   renderVideoSummary();
   renderCompactScenes();
   renderScheduleQueue();
@@ -1301,7 +1580,8 @@ function renderCompactScenes() {
       // CRITICAL PERF FIX: Never autoplay 6 background <video> decoders inside scene cards!
       // preload="metadata" + #t=0.5 shows a crisp still preview frame with 0% CPU/GPU decode overhead during render!
       const previewSrc = s.mediaUrl.includes('#') ? s.mediaUrl : `${s.mediaUrl}#t=0.5`;
-      thumb = `<video src="${previewSrc}" muted preload="metadata" playsinline></video><span class="media-type-tag">${visionInfo ? '🧠 VISION VIDEO' : '🎥 VIDEO'}</span>`;
+      const tagLabel = visionInfo ? '🧠 VISION VIDEO' : (s.mediaSource?.includes('Internet') ? '🌐 INTERNET VIDEO' : '🎥 VIDEO');
+      thumb = `<video src="${previewSrc}" muted preload="metadata" playsinline></video><span class="media-type-tag">${tagLabel}</span>`;
     } else if (s.mediaUrl) {
       thumb = `<img src="${s.mediaUrl}" alt="Scene ${idx + 1}" /><span class="media-type-tag">🖼️ REAL PHOTO</span>`;
     }
@@ -1333,10 +1613,13 @@ function renderCompactScenes() {
     btn.disabled = true;
     btn.textContent = '⏳';
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
-    const vis = await fetchSceneVisual(state.project.scenes[idx], state.settings, state.project.format, { isLocalServer });
+    const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
+    const vis = await fetchSceneVisual(state.project.scenes[idx], state.settings, state.project.format, { isLocalServer, verifyWithVision: wantVisionVerify });
     if (vis.url) {
       state.project.scenes[idx].mediaUrl = vis.url;
       state.project.scenes[idx].mediaType = vis.type;
+      state.project.scenes[idx].mediaSource = vis.source || '';
+      if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
     }
     renderAllViews();
     videoEngine.loadProject(state.project, state.videoMode);
@@ -1370,6 +1653,7 @@ function renderScheduleQueue() {
       <div>
         <strong>${item.title}</strong>
         <div class="hint-text">${item.platform} • Market ${item.market} ${item.videoFilename ? `• 🎥 ${item.videoFilename}` : ''}</div>
+        ${item.ytConfirmedPublishAt ? `<div class="hint-text" style="color:#34d399;">⏰ Dikonfirmasi YouTube: ${new Date(item.ytConfirmedPublishAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' })} WIB</div>` : ''}
         ${item.youtubeStudioUrl ? `<a class="badge badge-green" href="${item.youtubeStudioUrl}" target="_blank" style="text-decoration:none;margin-top:4px;">🔗 Buka di YouTube Studio</a>` : ''}
       </div>
       <select class="sched-stage-sel" data-id="${item.id}">
@@ -1388,7 +1672,9 @@ function renderScheduleQueue() {
     if (f) { f.stage = e.target.value; saveScheduleQueue(all); }
   }));
   wrap.querySelectorAll('.btn-yt-up').forEach(b => b.addEventListener('click', () => uploadQueueItemToYouTube(b.dataset.id)));
-  wrap.querySelectorAll('.btn-del-sc').forEach(b => b.addEventListener('click', () => {
+  wrap.querySelectorAll('.btn-del-sc').forEach(b => b.addEventListener('click', async () => {
+    state.cloudBlobs.delete(b.dataset.id);
+    await deleteQueueMediaFromIdb(b.dataset.id);
     saveScheduleQueue(loadScheduleQueue().filter(x => x.id !== b.dataset.id));
     renderScheduleQueue();
   }));
@@ -1515,9 +1801,12 @@ function bindAllEvents() {
     state.project.name = topic.slice(0, 44);
     $('topicInput').value = topic;
     $('projectTitleInput').value = state.project.name;
+    if (picked?.angleReason && $('algoTipsBox')) {
+      $('algoTipsBox').innerHTML = `🚀 <strong>Sudut Pandang Viral (Skor Tren ${picked.trendScore || 90}/100):</strong> ${picked.angleReason}`;
+    }
     toast(picked?.fromNews
-      ? `📰 Berita Aktual US (${picked.sourceName || 'Live News'}): "${topic}"`
-      : `🔥 Topik Tren YouTube US: "${topic}"`);
+      ? `🚀 Tren Terbaik [${picked.trendScore || 90}] (${picked.sourceName || 'Live Trend'}): "${topic}"`
+      : `🔥 Topik Tren Teratas [${picked.trendScore || 88}]: "${topic}"`);
   });
 
   $('btnScanLiveTrendsQuick').addEventListener('click', async () => {
@@ -1570,11 +1859,27 @@ function bindAllEvents() {
   $('chkCinemaBars').addEventListener('change', e => { state.project.cinemaBars = e.target.checked; videoEngine.renderFrame(videoEngine.currentTime); });
   $('channelHandleInput').addEventListener('input', e => { state.project.channelHandle = e.target.value; videoEngine.renderFrame(videoEngine.currentTime); renderVideoSummary(); });
 
-  $('btnAutoSanitizeMonetization').addEventListener('click', () => {
-    sanitizeProjectForMonetization(state.project);
-    renderAllViews();
-    videoEngine.renderFrame(videoEngine.currentTime);
-    toast('🛡️ Filter Anti-Tolak Monetisasi aktif 100%!');
+  $('btnAutoSanitizeMonetization').addEventListener('click', async () => {
+    const btn = $('btnAutoSanitizeMonetization');
+    btn.disabled = true;
+    btn.textContent = '⏳ Memoles...';
+    try {
+      const res = await aiPolishNarrativeForPolicyAndRetention(state.project, state.settings);
+      state.project.algorithmAudit = res.algorithmAudit;
+      rebuildChaptersInDescription();
+      renderAllViews();
+      videoEngine.renderFrame(videoEngine.currentTime);
+      toast(res.aiPolished
+        ? `🛡️ AI Policy Doctor selesai! Narasi bebas pelanggaran & klise AI (Skor Viral ${res.algorithmAudit.overall}/100, YPP ${res.complianceAudit.score}/100)!`
+        : `🛡️ Filter Anti-Tolak Monetisasi aktif 100% (${res.deterministicFixes} perbaikan otomatis)!`);
+    } catch {
+      sanitizeProjectForMonetization(state.project);
+      renderAllViews();
+      toast('🛡️ Filter Anti-Tolak Monetisasi aktif 100%!');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✨ Auto-Amankan';
+    }
   });
 
   $('btnPlayPause').addEventListener('click', async () => {
@@ -1784,9 +2089,16 @@ function bindAllEvents() {
   $('btnFetchAllVisuals').addEventListener('click', async () => {
     let done = 0;
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
+    const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
     await runParallelPool(state.project.scenes, 3, async (sc, i) => {
-      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer });
-      if (vis.url) { sc.mediaUrl = vis.url; sc.mediaType = vis.type; if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url; }
+      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, verifyWithVision: wantVisionVerify });
+      if (vis.url) {
+        sc.mediaUrl = vis.url;
+        sc.mediaType = vis.type;
+        sc.mediaSource = vis.source || '';
+        if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
+        if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url;
+      }
       done++;
       showBanner(`🔄 Melacak & Mengunduh Visual Internet (${done}/${state.project.scenes.length})...`, sc.stockKeyword, Math.round((done / state.project.scenes.length) * 100));
     });
@@ -1798,7 +2110,50 @@ function bindAllEvents() {
   // Thumbnail & SEO Quick Controls
   $('thumbHeadlineInput').addEventListener('input', e => { state.project.thumbnail.headline = e.target.value; refreshThumbnail(); });
   $('thumbSubtextInput').addEventListener('input', e => { state.project.thumbnail.subtext = e.target.value; refreshThumbnail(); });
-  $('selectedTitleInput').addEventListener('input', e => { state.project.seo.selectedTitle = e.target.value; renderVideoSummary(); });
+  $('selectedTitleInput').addEventListener('input', e => { state.project.seo.selectedTitle = e.target.value; renderVideoSummary(); updateAlgorithmTelemetryUI(); });
+  if ($('pinnedCommentInput')) {
+    $('pinnedCommentInput').addEventListener('input', e => { state.project.seo.pinnedComment = e.target.value; });
+  }
+  if ($('btnRunAutoDub')) {
+    $('btnRunAutoDub').addEventListener('click', async () => {
+      const targetLang = $('dubLangSelect').value;
+      if (!state.project.scenes?.length) { toast('Buat script dulu sebelum dubbing.'); return; }
+      $('btnRunAutoDub').disabled = true;
+      showBanner(`🌐 Auto-Dubbing ke bahasa ${targetLang.toUpperCase()}...`, 'Menerjemahkan naskah, subtitle, SEO & merekam ulang suara', 15);
+      try {
+        const translated = await translateProjectToLanguage(state.project, targetLang, state.settings);
+        state.project.language = targetLang;
+        state.project.seo.selectedTitle = translated.selectedTitle || state.project.seo.selectedTitle;
+        state.project.seo.description = translated.description || state.project.seo.description;
+        state.project.seo.pinnedComment = translated.pinnedComment || state.project.seo.pinnedComment;
+        state.project.seo.shortsCaption = translated.shortsCaption || state.project.seo.shortsCaption;
+        state.project.thumbnail.headline = translated.thumbnailHeadline || state.project.thumbnail.headline;
+        state.project.thumbnail.subtext = translated.thumbnailSubtext || state.project.thumbnail.subtext;
+
+        const scenes = state.project.scenes;
+        for (let i = 0; i < scenes.length; i++) {
+          if (translated.scenes?.[i]) {
+            scenes[i].headline = translated.scenes[i].headline || scenes[i].headline;
+            scenes[i].narration = translated.scenes[i].narration || scenes[i].narration;
+          }
+          showBanner(`🌐 Merekam Suara ${targetLang.toUpperCase()} (${i + 1}/${scenes.length})...`, scenes[i].headline, 30 + Math.round(((i + 1) / scenes.length) * 65));
+          const vRes = await synthesizeVoiceover(scenes[i].narration, state.settings, targetLang);
+          scenes[i].audioUrl = vRes.url;
+          scenes[i].audioDuration = vRes.duration;
+          scenes[i].duration = vRes.duration;
+        }
+        rebuildChaptersInDescription();
+        renderAllViews();
+        await videoEngine.loadProject(state.project, state.videoMode);
+        toast(`🎉 Auto-Dubbing ${targetLang.toUpperCase()} selesai! Siap Render & Upload.`);
+      } catch (err) {
+        toast(`Dubbing gagal: ${err.message}`);
+      } finally {
+        hideBanner();
+        $('btnRunAutoDub').disabled = false;
+      }
+    });
+  }
   $('seoDescriptionInput').addEventListener('input', e => { state.project.seo.description = e.target.value; });
   $('btnDownloadThumb').addEventListener('click', () => $('thumbnailCanvas').toBlob(b => downloadBlob(b, `${sanitizeSlug(state.project.name)}_thumb.png`), 'image/png'));
   $('btnDownloadSrt').addEventListener('click', () => {
@@ -1819,7 +2174,7 @@ function bindAllEvents() {
       }
       localStorage.setItem(CLOUD_YT_CLIENT_KEY, clientId);
       const redirectUri = `${window.location.origin}/`;
-      const scope = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
+      const scope = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl';
       const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=token&scope=${encodeURIComponent(scope)}&include_granted_scopes=true&prompt=select_account`;
       window.location.href = authUrl;
       return;
@@ -1842,20 +2197,20 @@ function bindAllEvents() {
     await refreshYouTubeStatus();
     toast('Koneksi YouTube diputuskan.');
   });
-  $('btnBatchAutoUploadQueue').addEventListener('click', runBatchAutoUploadQueue);
+  $('btnBatchAutoUploadQueue').addEventListener('click', () => runBatchAutoUploadQueue(false));
   $('chkAutoUploadDaemon').addEventListener('change', e => {
     if (state.autoUploadDaemonTimer) { clearInterval(state.autoUploadDaemonTimer); state.autoUploadDaemonTimer = null; }
     if (e.target.checked) {
       toast('🤖 Auto-Upload Worker AKTIF (cek otomatis tiap 30 detik)!');
-      runBatchAutoUploadQueue();
-      state.autoUploadDaemonTimer = setInterval(() => { if (state.youtube.connected) runBatchAutoUploadQueue(); }, 30000);
+      runBatchAutoUploadQueue(true);
+      state.autoUploadDaemonTimer = setInterval(() => { if (state.youtube.connected) runBatchAutoUploadQueue(true); }, 30000);
     }
   });
 
   // Settings & Backup
   $('btnSaveSettings').addEventListener('click', () => {
     state.settings.aiProvider = $('cfgAiProvider').value;
-    state.settings.aiModel = $('cfgAiModel').value.trim() || 'gemini-3.5-flash-lite';
+    state.settings.aiModel = $('cfgAiModel').value.trim() || 'gemini-2.5-flash';
     state.settings.aiApiKey = $('cfgAiApiKey').value.trim();
     state.settings.ttsProvider = $('ttsProviderSelect').value;
     if ($('cfgVisualProvider')) state.settings.visualProvider = $('cfgVisualProvider').value;
@@ -1893,29 +2248,49 @@ function bindAllEvents() {
 }
 
 async function init() {
-  populateDropdowns();
-  hydrateSettingsUI();
-  bindAllEvents();
-  const returnedFromYtOAuth = await handleCloudYouTubeOAuthReturn();
-  await checkServerHealth();
-  if (returnedFromYtOAuth) switchTab('upload');
-  // Seed initial clean blueprint silently so Studio preview is ready right away
-  const bp = await generateFullContentBlueprint({
-    topic: state.project.topic,
-    nicheId: state.project.nicheId,
-    marketCode: state.project.marketCode,
-    format: '16:9',
-    sceneCount: 6,
-    tone: state.project.tone,
-  }, state.settings);
-  state.project.source = bp.source;
-  state.project.scenes = bp.scenes;
-  state.project.seo = { ...state.project.seo, ...bp.seo };
-  state.project.thumbnail.headline = bp.seo?.thumbnailHeadline || state.project.thumbnail.headline;
-  state.project.thumbnail.subtext = bp.seo?.thumbnailSubtext || state.project.thumbnail.subtext;
-  sanitizeProjectForMonetization(state.project);
-  rebuildChaptersInDescription();
-  renderAllViews();
+  try {
+    populateDropdowns();
+    injectAlgorithmTelemetryCard();
+    hydrateSettingsUI();
+    bindAllEvents();
+    const returnedFromYtOAuth = await handleCloudYouTubeOAuthReturn();
+    await checkServerHealth();
+    if (returnedFromYtOAuth) {
+      switchTab('upload');
+      const pendingId = sessionStorage.getItem(PENDING_UPLOAD_KEY);
+      if (pendingId) {
+        sessionStorage.removeItem(PENDING_UPLOAD_KEY);
+        toast('🚀 Melanjutkan auto-upload video dari IndexedDB...');
+        await uploadQueueItemToYouTube(pendingId);
+      }
+    }
+    // Seed pratinjau awal secara INSTAN (0ms lokal tanpa membakar kuota Gemini saat baru buka halaman!)
+    const bp = await generateFullContentBlueprint({
+      topic: state.project.topic,
+      nicheId: state.project.nicheId,
+      marketCode: state.project.marketCode,
+      format: '16:9',
+      sceneCount: 6,
+      tone: state.project.tone,
+    }, { ...state.settings, aiProvider: 'local' });
+    state.project.source = state.settings.aiApiKey?.trim()
+      ? `${(state.settings.aiProvider || 'gemini').toUpperCase()} Ready`
+      : bp.source;
+    state.project.algorithmAudit = bp.algorithmAudit || null;
+    state.project.scenes = bp.scenes;
+    state.project.seo = { ...state.project.seo, ...bp.seo };
+    state.project.thumbnail.headline = bp.seo?.thumbnailHeadline || state.project.thumbnail.headline;
+    state.project.thumbnail.subtext = bp.seo?.thumbnailSubtext || state.project.thumbnail.subtext;
+    sanitizeProjectForMonetization(state.project);
+    rebuildChaptersInDescription();
+    renderAllViews();
+  } catch (err) {
+    console.error('APEX Init Error:', err);
+    if ($('serverStatusPill')) {
+      $('serverStatusPill').innerHTML = `<span class="dot offline"></span><span>Error Init (Refresh)</span>`;
+    }
+    toast(`Error startup: ${err.message}`);
+  }
 }
 
 init();
