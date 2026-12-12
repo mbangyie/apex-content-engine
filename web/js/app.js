@@ -168,7 +168,7 @@ const videoEngine = new VideoStudioEngine($('videoCanvas'));
 function loadSettings() {
   const defaults = {
     aiProvider: 'gemini',
-    aiModel: 'gemini-2.5-flash',
+    aiModel: 'gemini-3.5-flash-lite',
     aiApiKey: '',
     ttsProvider: 'multilang',
     localVoice: '',
@@ -184,8 +184,14 @@ function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     const merged = raw ? { ...defaults, ...JSON.parse(raw) } : defaults;
-    if (merged.aiProvider === 'gemini' && (!merged.aiModel || merged.aiModel.includes('3.5') || merged.aiModel.includes('3.0'))) {
-      merged.aiModel = 'gemini-2.5-flash';
+    if (merged.aiProvider === 'gemini') {
+      const cleanMod = String(merged.aiModel || '').trim().replace(/\s+/g, '-');
+      // Pulihkan otomatis ke gemini-3.5-flash-lite jika sebelumnya tergeser ke 2.5/2.0 atau kosong
+      if (!cleanMod || cleanMod === 'gemini-2.0-flash' || cleanMod === 'gemini-2.5-flash') {
+        merged.aiModel = 'gemini-3.5-flash-lite';
+      } else {
+        merged.aiModel = cleanMod;
+      }
     }
     // Auto-upgrade legacy 'ai-match' (which previously overused local broll/) to 'internet-first'!
     if (!merged.visualProvider || merged.visualProvider === 'ai-match' || !['internet-first', 'ai-only', 'veo', 'broll-first'].includes(merged.visualProvider)) {
@@ -2392,7 +2398,8 @@ function bindAllEvents() {
   // Settings & Backup
   $('btnSaveSettings').addEventListener('click', () => {
     state.settings.aiProvider = $('cfgAiProvider').value;
-    state.settings.aiModel = $('cfgAiModel').value.trim() || 'gemini-2.5-flash';
+    state.settings.aiModel = ($('cfgAiModel').value.trim().replace(/\s+/g, '-')) || 'gemini-3.5-flash-lite';
+    $('cfgAiModel').value = state.settings.aiModel;
     state.settings.aiApiKey = $('cfgAiApiKey').value.trim();
     state.settings.ttsProvider = $('ttsProviderSelect').value;
     if ($('cfgVisualProvider')) state.settings.visualProvider = $('cfgVisualProvider').value;

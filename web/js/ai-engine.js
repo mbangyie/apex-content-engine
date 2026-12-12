@@ -336,6 +336,61 @@ function extractJsonFromText(text) {
   return JSON.parse(candidate.slice(start, end + 1));
 }
 
+let discoveredGeminiFlashModels = null;
+
+function normalizeGeminiModelName(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^models\//i, '')
+    .replace(/\s+/g, '-');
+}
+
+async function discoverLiveGeminiFlashModels(apiKey) {
+  if (Array.isArray(discoveredGeminiFlashModels)) return discoveredGeminiFlashModels;
+  try {
+    const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+    const res = await proxyFetch(listUrl, { timeoutMs: 8000 });
+    if (!res.ok) {
+      discoveredGeminiFlashModels = [];
+      return [];
+    }
+    const data = await res.json();
+    const models = (data?.models || [])
+      .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map(m => String(m.name || '').replace(/^models\//, ''))
+      .filter(name => /^gemini-/i.test(name) && /flash/i.test(name) && !/(image|audio|tts|embedding|thinking-exp-01)/i.test(name));
+
+    const verNum = n => {
+      const m = n.match(/gemini-(\d+(?:\.\d+)?)/i);
+      return m ? parseFloat(m[1]) : 0;
+    };
+    models.sort((a, b) => {
+      const diff = verNum(b) - verNum(a);
+      if (diff !== 0) return diff;
+      const aLite = a.includes('lite') ? 1 : 0;
+      const bLite = b.includes('lite') ? 1 : 0;
+      return bLite - aLite;
+    });
+    discoveredGeminiFlashModels = Array.from(new Set(models)).slice(0, 6);
+    return discoveredGeminiFlashModels;
+  } catch {
+    discoveredGeminiFlashModels = [];
+    return [];
+  }
+}
+
+function getInitialGeminiCandidates(settings) {
+  const requested = normalizeGeminiModelName(settings?.aiModel);
+  return Array.from(new Set([
+    requested || 'gemini-3.5-flash-lite',
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-3.0-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+  ].filter(Boolean)));
+}
+
 async function callLLM(settings, systemPrompt, userPrompt) {
   const provider = settings.aiProvider || 'local';
   const apiKey = (settings.aiApiKey || '').trim();
@@ -345,17 +400,10 @@ async function callLLM(settings, systemPrompt, userPrompt) {
   }
 
   if (provider === 'gemini') {
-    const requested = (settings.aiModel || '').trim();
-    const isLegacyOrExperimental = !requested || requested.includes('3.5') || requested.includes('3.0');
-    const candidateModels = Array.from(new Set([
-      isLegacyOrExperimental ? 'gemini-2.5-flash' : requested,
-      'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
-      'gemini-2.0-flash',
-    ]));
+    const tried = new Set();
+    const candidateModels = getInitialGeminiCandidates(settings);
 
-    let lastErr = '';
-    for (const model of candidateModels) {
+    const tryGeminiModel = async model => {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await proxyFetch(url, {
         method: 'POST',
@@ -378,11 +426,36 @@ async function callLLM(settings, systemPrompt, userPrompt) {
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
         const parsed = extractJsonFromText(text);
         if (parsed && typeof parsed === 'object') parsed.__usedModel = model;
-        return parsed;
+        return { ok: true, parsed };
       }
       const errText = await res.text();
-      lastErr = `Gemini API Error (${res.status}): ${errText.slice(0, 220)}`;
-      if (res.status !== 404) break; // Only auto-retry next model on 404 model-unavailable
+      return { ok: false, status: res.status, err: `Gemini API Error (${res.status}): ${errText.slice(0, 220)}` };
+    };
+
+    let lastErr = '';
+    let all404 = true;
+    for (const model of candidateModels) {
+      tried.add(model);
+      const r = await tryGeminiModel(model);
+      if (r.ok) return r.parsed;
+      lastErr = r.err;
+      if (r.status !== 404) {
+        all404 = false;
+        break;
+      }
+    }
+
+    // Dynamic API Auto-Discovery if static models all returned 404
+    if (all404) {
+      const liveModels = await discoverLiveGeminiFlashModels(apiKey);
+      for (const model of liveModels) {
+        if (tried.has(model)) continue;
+        tried.add(model);
+        const r = await tryGeminiModel(model);
+        if (r.ok) return r.parsed;
+        lastErr = r.err;
+        if (r.status !== 404) break;
+      }
     }
     throw new Error(lastErr || 'Gemini API call failed');
   }
@@ -696,7 +769,7 @@ Return strictly valid JSON with this exact shape:
       }
 
       return {
-        source: `${settings.aiProvider.toUpperCase()} AI (${aiResult.__usedModel || settings.aiModel || 'gemini-2.5-flash'})`,
+        source: `${settings.aiProvider.toUpperCase()} AI (${aiResult.__usedModel || settings.aiModel || 'gemini-3.5-flash-lite'})`,
         algorithmAudit: finalAudit,
         strategy: aiResult.strategy || {},
         scenes: draftProj.scenes,
@@ -1681,13 +1754,10 @@ Return ONLY strictly valid JSON with this exact schema:
     { text: promptText },
   ];
 
-  const requested = (settings.aiModel || '').trim();
-  const isLegacy = !requested || requested.includes('3.5') || requested.includes('3.0');
+  const liveExtra = Array.isArray(discoveredGeminiFlashModels) ? discoveredGeminiFlashModels : [];
   const candidateModels = Array.from(new Set([
-    isLegacy ? 'gemini-2.5-flash' : requested,
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-    'gemini-2.0-flash',
+    ...getInitialGeminiCandidates(settings),
+    ...liveExtra,
   ]));
 
   let lastErr = '';
