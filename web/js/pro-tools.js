@@ -2,6 +2,7 @@
 
 const CLOUD_PROJECTS_KEY = 'apex_cloud_projects_v2';
 const SCHEDULE_KEY = 'apex_upload_schedule_v2';
+const UPLOAD_HISTORY_KEY = 'apex_upload_history_v1';
 
 export function getCloudProjects() {
   try {
@@ -323,4 +324,38 @@ export function exportScheduleCSV(items) {
     `"${(i.title || '').replace(/"/g, '""')}"`,
   ].join(','));
   return [header.join(','), ...rows].join('\n');
+}
+
+
+export function loadUploadHistory() {
+  try {
+    const raw = localStorage.getItem(UPLOAD_HISTORY_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addUploadHistoryRecord(item, uploadData = {}, cleanedFiles = true) {
+  const list = loadUploadHistory().filter(x => x.videoId !== uploadData.videoId);
+  list.unshift({
+    id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    title: item.title || 'APEX Video',
+    platform: item.platform || 'YouTube',
+    market: item.market || 'US',
+    dateStr: item.dateStr || '',
+    timeWib: item.timeWib || '',
+    videoId: uploadData.videoId || item.youtubeVideoId || '',
+    watchUrl: uploadData.videoId ? `https://youtu.be/${uploadData.videoId}` : (item.youtubeVideoId ? `https://youtu.be/${item.youtubeVideoId}` : ''),
+    studioUrl: uploadData.studioUrl || item.youtubeStudioUrl || '',
+    ytConfirmedPublishAt: uploadData.ytConfirmedPublishAt || item.ytConfirmedPublishAt || null,
+    cleanedFiles: !!cleanedFiles,
+    uploadedAt: new Date().toISOString(),
+  });
+  localStorage.setItem(UPLOAD_HISTORY_KEY, JSON.stringify(list.slice(0, 50)));
+  return list;
+}
+
+export function clearUploadHistory() {
+  localStorage.removeItem(UPLOAD_HISTORY_KEY);
 }

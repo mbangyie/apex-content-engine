@@ -40,6 +40,9 @@ import {
   computeNextGoldenPrimeSlot,
   loadScheduleQueue,
   saveScheduleQueue,
+  loadUploadHistory,
+  addUploadHistoryRecord,
+  clearUploadHistory,
 } from './pro-tools.js';
 
 const SETTINGS_KEY = 'apex_content_engine_settings_v2';
@@ -48,6 +51,28 @@ const CLOUD_YT_CLIENT_KEY = 'apex_cloud_yt_client_id_v1';
 const CLOUD_YT_TOKEN_KEY = 'apex_cloud_yt_token_v1';
 const PENDING_UPLOAD_KEY = 'apex_pending_yt_upload_id_v1';
 const MOBILE_VISION_KEY = 'apex_mobile_broll_vision_v1';
+const USED_BROLL_HISTORY_KEY = 'apex_used_broll_history_v1';
+const AUTO_CLEANUP_PREF_KEY = 'apex_auto_cleanup_uploaded_v1';
+
+function isAutoCleanupEnabled() {
+  const el = document.getElementById('chkAutoCleanupUploaded');
+  if (el) return !!el.checked;
+  const saved = localStorage.getItem(AUTO_CLEANUP_PREF_KEY);
+  return saved === null ? true : saved === 'true';
+}
+
+function loadUsedBrollHistory() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(USED_BROLL_HISTORY_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+
+function recordUsedBrollUrl(url) {
+  if (!url) return;
+  const list = [url, ...loadUsedBrollHistory().filter(u => u !== url)].slice(0, 120);
+  try { localStorage.setItem(USED_BROLL_HISTORY_KEY, JSON.stringify(list)); } catch {}
+}
 
 // Persistent IndexedDB for Rendered Video & Thumbnail Blobs (Survives Mobile OAuth Redirect & Refresh!)
 const MEDIA_IDB_NAME = 'apex_rendered_media_db';
@@ -154,7 +179,7 @@ function loadSettings() {
     voiceSpeed: 1.05,
     pexelsApiKey: '',
     pixabayApiKey: '',
-    visualProvider: 'ai-match',
+    visualProvider: 'internet-first',
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -162,8 +187,9 @@ function loadSettings() {
     if (merged.aiProvider === 'gemini' && (!merged.aiModel || merged.aiModel.includes('3.5') || merged.aiModel.includes('3.0'))) {
       merged.aiModel = 'gemini-2.5-flash';
     }
-    if (!['ai-match', 'veo', 'broll-first'].includes(merged.visualProvider)) {
-      merged.visualProvider = 'ai-match';
+    // Auto-upgrade legacy 'ai-match' (which previously overused local broll/) to 'internet-first'!
+    if (!merged.visualProvider || merged.visualProvider === 'ai-match' || !['internet-first', 'ai-only', 'veo', 'broll-first'].includes(merged.visualProvider)) {
+      merged.visualProvider = 'internet-first';
     }
     return merged;
   } catch {
@@ -370,7 +396,9 @@ const BROLL_SYNONYMS = {
 
 function pickBestMatchingBroll(scene, pool, usedUrls, requireUnused = false, minRelevance = 0) {
   if (!pool || pool.length === 0) return null;
-  const available = pool.filter(c => !usedUrls.has(c.url));
+  const recentHistory = new Set(loadUsedBrollHistory().slice(0, 36));
+  const freshCrossVideo = pool.filter(c => !usedUrls.has(c.url) && !recentHistory.has(c.url));
+  const available = freshCrossVideo.length > 0 ? freshCrossVideo : pool.filter(c => !usedUrls.has(c.url));
   if (requireUnused && available.length === 0) return null;
   const candidates = available.length > 0 ? available : pool;
 
@@ -448,7 +476,10 @@ function pickBestMatchingBroll(scene, pool, usedUrls, requireUnused = false, min
   }
 
   const chosen = topMatches[Math.floor(Math.random() * topMatches.length)] || candidates[0];
-  if (chosen) usedUrls.add(chosen.url);
+  if (chosen) {
+    usedUrls.add(chosen.url);
+    recordUsedBrollUrl(chosen.url);
+  }
   return chosen;
 }
 
@@ -873,8 +904,9 @@ function hydrateSettingsUI() {
   $('cfgAiApiKey').value = state.settings.aiApiKey;
   $('ttsProviderSelect').value = state.settings.ttsProvider;
   $('bgmStyleSelect').value = state.project.bgmStyle;
-  if ($('cfgVisualProvider')) $('cfgVisualProvider').value = state.settings.visualProvider || 'ai-match';
-  if ($('robotVisualModeSelect')) $('robotVisualModeSelect').value = state.settings.visualProvider || 'ai-match';
+  if ($('cfgVisualProvider')) $('cfgVisualProvider').value = state.settings.visualProvider || 'internet-first';
+  if ($('robotVisualModeSelect')) $('robotVisualModeSelect').value = state.settings.visualProvider || 'internet-first';
+  if ($('chkAutoCleanupUploaded')) $('chkAutoCleanupUploaded').checked = isAutoCleanupEnabled();
   $('cfgElevenKey').value = state.settings.elevenLabsApiKey;
   $('cfgOpenAiTtsKey').value = state.settings.openaiTtsApiKey;
   $('cfgPexelsKey').value = state.settings.pexelsApiKey;
@@ -1074,63 +1106,72 @@ async function runFullRobot(autoRenderAndUpload = true) {
 
     const usedBrollUrls = new Set();
     let veoWarnShown = false;
-    let internetDownloadedCount = 0;
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
-    if (isLocalServer && Object.keys(state.brollVisionIndex || {}).length === 0) {
+    const visMode = state.settings.visualProvider || 'internet-first';
+    const useHybridLocalFirst = visMode === 'broll-first';
+    if (useHybridLocalFirst && isLocalServer && Object.keys(state.brollVisionIndex || {}).length === 0) {
       await loadBrollVisionIndex();
     }
-    const hasVisionIndex = Object.keys(state.brollVisionIndex || {}).length > 0;
-    const visMode = state.settings.visualProvider || 'ai-match';
     const visConcurrency = visMode === 'veo' ? 2 : 3;
     const visualJob = runParallelPool(scenes, visConcurrency, async (sc, i) => {
       try {
-        // Smart Vision-Guided Hybrid Selector (MOVING VIDEO FIRST!):
-        // Use relevant local/SD-card moving .mp4 B-Roll whenever matched, else fetch live moving HD Internet Video (Wikimedia/NASA)!
-        const minRelGate = visMode === 'broll-first' ? 0 : (hasVisionIndex ? 2 : 1);
-        const useLocalClip = localBrollPool.length > 0 && visMode !== 'veo'
-          ? pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, visMode !== 'broll-first', minRelGate)
-          : null;
+        const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
 
-        if (useLocalClip) {
-          sc.mediaUrl = useLocalClip.url;
-          sc.mediaType = useLocalClip.type;
-          sc.mediaSource = state.brollVisionIndex?.[useLocalClip.url]?.sceneSummary ? '🧠 Vision B-Roll' : '🎥 Local B-Roll';
-        } else {
-          const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
-          const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, verifyWithVision: wantVisionVerify });
-          if (vis.warning && !veoWarnShown) {
-            veoWarnShown = true;
-            toast(`💡 ${vis.warning}`);
+        if (useHybridLocalFirst && localBrollPool.length > 0 && i % 2 === 1) {
+          // Hybrid mode: at most half the scenes from fresh cooldown-checked broll/, rest from Internet for variety!
+          const localClip = pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, true, 6);
+          if (localClip) {
+            sc.mediaUrl = localClip.url;
+            sc.mediaType = localClip.type;
+            sc.mediaSource = state.brollVisionIndex?.[localClip.url]?.sceneSummary ? '🧠 Vision B-Roll' : '🎥 Local B-Roll';
+            sc.mediaBadge = state.brollVisionIndex?.[localClip.url]?.sceneSummary ? '🧠 VISION BROLL' : '🎥 LOCAL BROLL';
+            sc.isInternetMedia = false;
+            mDone++;
+            setRobotStage('st-visual', mDone === total ? 'done' : 'running', `${mDone}/${total} Variasi`);
+            updatePar();
+            return;
           }
-          if (vis.downloadedToBroll) internetDownloadedCount++;
-          if (vis.url) {
-            sc.mediaUrl = vis.url;
-            sc.mediaType = vis.type;
-            sc.mediaSource = vis.source || '';
-            if (vis.visionInfo) {
-              state.brollVisionIndex[vis.url] = vis.visionInfo;
-              if (vis.downloadedToBroll) {
-                saveBrollVisionPatch({ [vis.url]: vis.visionInfo }).catch(() => {});
-              }
-            }
-            if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url;
+        }
+
+        // DEFAULT (INTERNET-FIRST PRO): Ambil 100% scene segar & bervariasi langsung dari Internet sesuai narasi!
+        const vis = await fetchSceneVisual(sc, state.settings, state.project.format, {
+          isLocalServer,
+          saveToLocalBroll: false, // Streaming cepat & tidak memenuhi folder broll/ dengan klip berulang
+          verifyWithVision: wantVisionVerify,
+        });
+        if (vis.warning && !veoWarnShown) {
+          veoWarnShown = true;
+          toast(`💡 ${vis.warning}`);
+        }
+        if (vis.url) {
+          sc.mediaUrl = vis.url;
+          sc.mediaType = vis.type;
+          sc.mediaSource = vis.source || 'Internet HD Cinema';
+          sc.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI CINEMA');
+          sc.isInternetMedia = true;
+          if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
+          if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url;
+        } else if (localBrollPool.length > 0) {
+          // Offline backup ONLY if internet completely failed
+          const backupClip = pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, true, 0);
+          if (backupClip) {
+            sc.mediaUrl = backupClip.url;
+            sc.mediaType = backupClip.type;
+            sc.mediaSource = 'Backup Local B-Roll (Offline)';
+            sc.mediaBadge = '🎥 BACKUP BROLL';
+            sc.isInternetMedia = false;
           }
         }
       } catch (e) { console.warn('Visual err:', e); }
       mDone++;
-      setRobotStage('st-visual', mDone === total ? 'done' : 'running', `${mDone}/${total} Pas Narasi`);
+      setRobotStage('st-visual', mDone === total ? 'done' : 'running', `${mDone}/${total} Internet Pas Narasi`);
       updatePar();
     });
 
     await Promise.all([voiceJob, visualJob]);
-    const localVidCount = scenes.filter(s => s.mediaType === 'video').length;
-    if (internetDownloadedCount > 0) {
-      toast(`🌐 ${internetDownloadedCount} video HD baru ditemukan & didownload otomatis dari internet ke broll/09_auto_downloaded_internet/!`);
-    } else if (localVidCount > 0) {
-      toast(hasVisionIndex
-        ? `🧠 ${localVidCount}/${total} scene dipilih berdasarkan Analisa Isi Video Gemini Vision!`
-        : `🎬 ${localVidCount}/${total} scene memakai video .mp4 asli dari folder broll/!`);
-    }
+    const inetCount = scenes.filter(s => s.isInternetMedia).length;
+    const vidCount = scenes.filter(s => s.mediaType === 'video').length;
+    toast(`🌐 ${inetCount}/${total} scene segar diambil langsung dari Internet (${vidCount} video HD bergerak) — bebas pengulangan!`);
 
     // STAGE 4: YPP Monetization Shield Auto-Sanitize + Chapters + Thumbnail
     sanitizeProjectForMonetization(state.project);
@@ -1450,6 +1491,7 @@ async function uploadQueueItemToYouTube(itemId) {
           language: item.language || 'en',
           publishAtIso: publishIso,
           categoryId: '22',
+          cleanupAfterUpload: isAutoCleanupEnabled(),
         }),
       });
       const data = await res.json();
@@ -1457,16 +1499,49 @@ async function uploadQueueItemToYouTube(itemId) {
       uploadData = data;
     }
 
-    item.stage = 'scheduled_on_youtube';
-    item.youtubeVideoId = uploadData.videoId;
-    item.youtubeStudioUrl = uploadData.studioUrl;
-    item.ytConfirmedPublishAt = uploadData.ytConfirmedPublishAt || null;
-    saveScheduleQueue(items);
-    renderScheduleQueue();
-    if (uploadData.ytConfirmedPublishAt) {
-      toast(`✅ YouTube MENGKONFIRMASI jadwal tayang: ${item.dateStr} ${item.timeWib}`);
+    const autoClean = isAutoCleanupEnabled();
+    // Simpan jejak ringan ke Riwayat Sukses Upload (link YouTube Studio & Watch tetap aman tersimpan!)
+    addUploadHistoryRecord(item, uploadData, autoClean || !!uploadData.cleanedLocalFiles);
+
+    // Selalu bersihkan blob dari RAM & IndexedDB setelah sukses upload
+    state.cloudBlobs.delete(item.id);
+    await deleteQueueMediaFromIdb(item.id);
+
+    if (autoClean) {
+      // Hapus item selesai dari antrean aktif agar daftar tetap bersih profesional
+      const remaining = items.filter(x => x.id !== item.id);
+      saveScheduleQueue(remaining);
+
+      // Jika video yang baru diupload sedang tampil di preview Render Output, bersihkan & bebaskan memorinya
+      if (state.lastRenderedBundle?.id === item.id) {
+        const previewEl = $('renderedVideoPreview');
+        if (previewEl?.src?.startsWith('blob:')) {
+          try { URL.revokeObjectURL(previewEl.src); } catch {}
+          previewEl.removeAttribute('src');
+        }
+        $('renderOutputBox')?.classList.add('hidden');
+        state.lastRenderedBundle = null;
+      }
+      loadExportsLibrary();
     } else {
-      toast(`⚠️ Video terupload (${item.dateStr} ${item.timeWib}), tapi YouTube tidak mengembalikan jadwal publishAt. Cek di YouTube Studio > Konten.`);
+      item.stage = 'scheduled_on_youtube';
+      item.youtubeVideoId = uploadData.videoId;
+      item.youtubeStudioUrl = uploadData.studioUrl;
+      item.ytConfirmedPublishAt = uploadData.ytConfirmedPublishAt || null;
+      saveScheduleQueue(items);
+    }
+
+    renderScheduleQueue();
+    renderUploadHistory();
+    if (uploadData.ytConfirmedPublishAt) {
+      const freedMb = uploadData.freedBytes ? ` (${(uploadData.freedBytes / 1048576).toFixed(1)} MB dibersihkan)` : '';
+      toast(autoClean
+        ? `✅ Sukses Terjadwal di YouTube (${item.dateStr} ${item.timeWib}) & file video otomatis dibersihkan!${freedMb}`
+        : `✅ YouTube MENGKONFIRMASI jadwal tayang: ${item.dateStr} ${item.timeWib}`);
+    } else {
+      toast(autoClean
+        ? `✅ Video terupload & file otomatis dibersihkan! Cek jadwal di Riwayat Sukses Upload.`
+        : `⚠️ Video terupload (${item.dateStr} ${item.timeWib}), cek jadwal di YouTube Studio.`);
     }
   } catch (err) {
     item.stage = 'ready_to_upload';
@@ -1493,6 +1568,81 @@ async function runBatchAutoUploadQueue(silentIfEmpty = false) {
     batchUploadInFlight = false;
   }
 }
+
+async function cleanupAllUploadedVideos() {
+  const items = loadScheduleQueue();
+  const uploadedItems = items.filter(i =>
+    i.stage === 'scheduled_on_youtube' || i.stage === 'published' || !!i.youtubeVideoId
+  );
+
+  if (uploadedItems.length === 0) {
+    toast('✨ Semua antrean sudah bersih — tidak ada video terupload yang tersisa.');
+    return;
+  }
+
+  let freedBytes = 0;
+  let deletedDiskCount = 0;
+
+  // 1. Bersihkan file dari disk PC exports/ jika mode lokal aktif
+  if (state.serverOnline && state.runtimeMode === 'local') {
+    try {
+      const res = await fetchWithTimeout('/api/exports/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: uploadedItems.map(x => ({ folder: x.folder || '', videoFilename: x.videoFilename || '' })),
+        }),
+      }, 8000);
+      if (res.ok) {
+        const d = await res.json();
+        deletedDiskCount = d.deletedFiles || 0;
+        freedBytes = d.freedBytes || 0;
+      }
+    } catch {}
+  }
+
+  // 2. Arsipkan ke Riwayat + hapus blob dari RAM & IndexedDB + hapus dari antrean aktif
+  for (const it of uploadedItems) {
+    addUploadHistoryRecord(it, { videoId: it.youtubeVideoId, studioUrl: it.youtubeStudioUrl }, true);
+    state.cloudBlobs.delete(it.id);
+    await deleteQueueMediaFromIdb(it.id);
+  }
+
+  const remaining = items.filter(i => !(i.stage === 'scheduled_on_youtube' || i.stage === 'published' || !!i.youtubeVideoId));
+  saveScheduleQueue(remaining);
+  renderScheduleQueue();
+  renderUploadHistory();
+  loadExportsLibrary();
+
+  const mb = freedBytes > 0 ? ` • ${(freedBytes / 1048576).toFixed(1)} MB ruang disk dibebaskan (${deletedDiskCount} file)` : '';
+  toast(`🧹 ${uploadedItems.length} video yang sudah terupload berhasil dibersihkan!${mb}`);
+}
+
+function renderUploadHistory() {
+  const wrap = $('uploadHistoryList');
+  const countEl = $('uploadHistoryCountText');
+  if (!wrap) return;
+  const list = loadUploadHistory();
+  if (countEl) countEl.textContent = `${list.length} video berhasil tayang/terjadwal (arsip ringan)`;
+  if (list.length === 0) {
+    wrap.innerHTML = '<div class="empty-state-sm">Belum ada riwayat upload. Video yang sukses diupload akan otomatis dipindah ke sini dan file mentahnya dibersihkan.</div>';
+    return;
+  }
+  wrap.innerHTML = list.map(h => `
+    <div class="history-row">
+      <span class="badge badge-green">✅ TERUPLOAD</span>
+      <div>
+        <strong>${h.title}</strong>
+        <div class="hint-text">${h.platform} • Market ${h.market} • ${h.dateStr} ${h.timeWib || ''} ${h.cleanedFiles ? '• 🧹 File dibersihkan' : ''}</div>
+      </div>
+      <div class="btn-row">
+        ${h.studioUrl ? `<a class="btn btn-secondary btn-sm" href="${h.studioUrl}" target="_blank" style="text-decoration:none;">🎬 Studio</a>` : ''}
+        ${h.watchUrl ? `<a class="btn btn-ghost btn-sm" href="${h.watchUrl}" target="_blank" style="text-decoration:none;">▶ Tonton</a>` : ''}
+      </div>
+    </div>
+  `).join('');
+}
+
 
 // --- Render All Views ---
 function renderAllViews() {
@@ -1539,6 +1689,7 @@ function renderAllViews() {
   renderVideoSummary();
   renderCompactScenes();
   renderScheduleQueue();
+  renderUploadHistory();
   refreshThumbnail();
 }
 
@@ -1554,10 +1705,14 @@ function renderVideoSummary() {
   }
   const realCount = state.project.scenes.filter(s => !!s.mediaUrl).length;
   const vidCount = state.project.scenes.filter(s => s.mediaType === 'video').length;
+  const inetCount = state.project.scenes.filter(s => s.isInternetMedia).length;
+  const uniqueUrls = new Set(state.project.scenes.map(s => s.mediaUrl).filter(Boolean)).size;
+  const varietyPct = realCount > 0 ? Math.round((uniqueUrls / realCount) * 100) : 100;
   const nextGolden = computeNextGoldenPrimeSlot(state.project.marketCode || 'US', loadScheduleQueue());
 
   $('renderSummaryBox').innerHTML = `
-    <div>📺 <strong>Long 16:9:</strong> ${state.project.scenes.length} scene • <strong>${fullDur.toFixed(1)}s</strong> (${vidCount} Video, ${realCount} Visual Nyata)</div>
+    <div>📺 <strong>Long 16:9:</strong> ${state.project.scenes.length} scene • <strong>${fullDur.toFixed(1)}s</strong> (${vidCount} Video HD, ${inetCount} Internet)</div>
+    <div>🌐 <strong>Variasi Scene:</strong> <span class="variety-pill">${varietyPct}% Unik • ${inetCount}/${state.project.scenes.length} Segar dari Internet</span></div>
     <div>📱 <strong>Shorts 9:16:</strong> ${shortCount} scene • <strong>${shortDur.toFixed(1)}s</strong> <span class="badge badge-green">≤58s OK</span></div>
     <div>⏰ <strong>Waktu Emas (${state.project.marketCode}):</strong> ${nextGolden.displayLabel}</div>
   `;
@@ -1580,10 +1735,11 @@ function renderCompactScenes() {
       // CRITICAL PERF FIX: Never autoplay 6 background <video> decoders inside scene cards!
       // preload="metadata" + #t=0.5 shows a crisp still preview frame with 0% CPU/GPU decode overhead during render!
       const previewSrc = s.mediaUrl.includes('#') ? s.mediaUrl : `${s.mediaUrl}#t=0.5`;
-      const tagLabel = visionInfo ? '🧠 VISION VIDEO' : (s.mediaSource?.includes('Internet') ? '🌐 INTERNET VIDEO' : '🎥 VIDEO');
+      const tagLabel = s.mediaBadge || (visionInfo ? '🧠 VISION VIDEO' : (s.isInternetMedia ? '🌐 INTERNET HD' : '🎥 VIDEO'));
       thumb = `<video src="${previewSrc}" muted preload="metadata" playsinline></video><span class="media-type-tag">${tagLabel}</span>`;
     } else if (s.mediaUrl) {
-      thumb = `<img src="${s.mediaUrl}" alt="Scene ${idx + 1}" /><span class="media-type-tag">🖼️ REAL PHOTO</span>`;
+      const imgTag = s.mediaBadge || '🎨 AI CINEMA';
+      thumb = `<img src="${s.mediaUrl}" alt="Scene ${idx + 1}" /><span class="media-type-tag">${imgTag}</span>`;
     }
     const visionHint = visionInfo?.sceneSummary
       ? `<div style="font-size:10.5px;color:#67e8f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${visionInfo.sceneSummary.replace(/"/g, '&quot;')}">👁️ ${visionInfo.sceneSummary}</div>`
@@ -1614,11 +1770,13 @@ function renderCompactScenes() {
     btn.textContent = '⏳';
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
-    const vis = await fetchSceneVisual(state.project.scenes[idx], state.settings, state.project.format, { isLocalServer, verifyWithVision: wantVisionVerify });
+    const vis = await fetchSceneVisual(state.project.scenes[idx], state.settings, state.project.format, { isLocalServer, saveToLocalBroll: false, verifyWithVision: wantVisionVerify });
     if (vis.url) {
       state.project.scenes[idx].mediaUrl = vis.url;
       state.project.scenes[idx].mediaType = vis.type;
       state.project.scenes[idx].mediaSource = vis.source || '';
+      state.project.scenes[idx].mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI CINEMA');
+      state.project.scenes[idx].isInternetMedia = true;
       if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
     }
     renderAllViews();
@@ -1765,6 +1923,7 @@ function switchTab(tabName) {
   if (tabName === 'upload') {
     refreshYouTubeStatus();
     renderScheduleQueue();
+    renderUploadHistory();
   }
 }
 
@@ -1824,9 +1983,13 @@ function bindAllEvents() {
       state.settings.visualProvider = e.target.value;
       if ($('cfgVisualProvider')) $('cfgVisualProvider').value = e.target.value;
       saveSettingsToStorage();
-      toast(e.target.value === 'veo'
-        ? '🎬 Mode Google Veo AI Video dipilih (memakai Gemini Key + Billing aktif).'
-        : (e.target.value === 'broll-first' ? '🎥 Mode Stok Video Kamera Asli (broll/ + Pexels) dipilih.' : '🎯 Mode AI Photorealistic 100% Pas Narasi (Gratis) dipilih.'));
+      const msgMap = {
+        'internet-first': '🌐 Mode Internet-First Cinema aktif — 100% variasi segar langsung dari Internet sesuai narasi!',
+        'ai-only': '🎨 Mode 100% AI Photorealistic Cinema aktif — visual unik dibuat khusus tiap scene!',
+        'veo': '🎬 Mode Google Veo AI Video dipilih (memakai Gemini Key + Billing aktif).',
+        'broll-first': '🎥 Mode Hybrid (Stok broll/ + Internet Anti-Duplikat) dipilih.',
+      };
+      toast(msgMap[e.target.value] || msgMap['internet-first']);
     });
   }
   $('renderQualitySelect').addEventListener('change', e => { state.project.renderQuality = e.target.value; });
@@ -2091,11 +2254,13 @@ function bindAllEvents() {
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
     await runParallelPool(state.project.scenes, 3, async (sc, i) => {
-      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, verifyWithVision: wantVisionVerify });
+      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, saveToLocalBroll: false, verifyWithVision: wantVisionVerify });
       if (vis.url) {
         sc.mediaUrl = vis.url;
         sc.mediaType = vis.type;
         sc.mediaSource = vis.source || '';
+        sc.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI CINEMA');
+        sc.isInternetMedia = true;
         if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
         if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url;
       }
@@ -2198,6 +2363,23 @@ function bindAllEvents() {
     toast('Koneksi YouTube diputuskan.');
   });
   $('btnBatchAutoUploadQueue').addEventListener('click', () => runBatchAutoUploadQueue(false));
+  if ($('chkAutoCleanupUploaded')) {
+    $('chkAutoCleanupUploaded').addEventListener('change', e => {
+      localStorage.setItem(AUTO_CLEANUP_PREF_KEY, String(e.target.checked));
+      toast(e.target.checked
+        ? '🧹 Auto-Bersihkan AKTIF: video & antrean otomatis dihapus begitu sukses upload ke YouTube!'
+        : '📦 Auto-Bersihkan nonaktif: file hasil render akan tetap disimpan di disk/antrean.');
+    });
+  }
+  if ($('btnCleanupUploaded')) $('btnCleanupUploaded').addEventListener('click', cleanupAllUploadedVideos);
+  if ($('btnCleanupExportsUploaded')) $('btnCleanupExportsUploaded').addEventListener('click', cleanupAllUploadedVideos);
+  if ($('btnClearUploadHistory')) {
+    $('btnClearUploadHistory').addEventListener('click', () => {
+      clearUploadHistory();
+      renderUploadHistory();
+      toast('🗑️ Riwayat upload dibersihkan.');
+    });
+  }
   $('chkAutoUploadDaemon').addEventListener('change', e => {
     if (state.autoUploadDaemonTimer) { clearInterval(state.autoUploadDaemonTimer); state.autoUploadDaemonTimer = null; }
     if (e.target.checked) {

@@ -602,7 +602,7 @@ Your scripts MUST read like a top 0.1% Netflix/YouTube creator (MagnatesMedia, J
 CRITICAL 2026 YOUTUBE POLICY, RETENTION & VISUAL-DIRECTION RULES:
 1. 100% ADSENSE GREEN-ICON & YPP AUTHENTIC CONTENT SAFE: ZERO violence/self-harm triggers, ZERO "guaranteed money / get rich quick / cure disease / banned by government" claims, and ZERO robotic AI clichés ("In today's fast-paced world", "Let's dive in", "Delve into", "Game-changer", "In this video we will", "Stop scrolling right now"). Frame all finance/health/tech insights as original educational analysis.
 2. HIGH-RETENTION NARRATIVE ARC: Scene 1 (0–3s immediate paradox, concrete stat, or urgent question — zero intro greeting) -> Scene 2–3 (Escalating Proof + mid-video open-loop bridge like "but here is the quiet twist...") -> Scene 4–5 (Concrete Example & Mechanism) -> Final Scene (Memorable insight + debate-sparking question).
-3. CINEMATIC VISUAL MATCHING: For EVERY scene, provide 3 concrete English video-search queries in "stockQueries" (1st: exact visible action, 2nd: broader real-life situation, 3rd: cinematic environment) so our Internet Video Hunter finds real HD moving footage that visually matches the spoken words!
+3. CINEMATIC VISUAL DIVERSITY & MATCHING: Every scene MUST take place in a DISTINCT physical location with a DIFFERENT visible subject/action (NEVER repeat the same desk/city/office visual across scenes!). For EVERY scene, provide 3 concrete English video-search queries in "stockQueries" (1st: exact visible action, 2nd: broader real-life situation, 3rd: cinematic environment) so our Internet Video Hunter pulls varied, non-repetitive HD moving footage that visually matches the spoken words!
 4. CLEAN SPOKEN TEXT ONLY: Narration must contain ONLY clean spoken words (no **bold**, no #hashtags, no [music] cues).
 5. NEVER include fake placeholder URLs like [Insert Link] or duplicate timestamps in descriptions.`;
 
@@ -672,7 +672,7 @@ Return strictly valid JSON with this exact shape:
             ? s.stockQueries.map(q => String(q || '').trim()).filter(Boolean).slice(0, 3)
             : [s.stockKeyword || topic.split(' ').slice(0, 3).join(' ')],
           visualMood: s.visualMood || 'focused',
-          motion: ['zoom-in', 'zoom-out', 'pan-left', 'pan-right'].includes(s.motion) ? s.motion : 'zoom-in',
+          motion: ['zoom-in', 'pan-right', 'zoom-out', 'pan-left'][idx % 4],
           accentColor: palette[(idx % 2) + 1] || '#06b6d4',
           duration: Math.max(3.5, Math.round((words / 2.6) * 10) / 10),
           mediaUrl: '',
@@ -821,7 +821,7 @@ async function generateGeminiNativeImage(scene, settings, aspectRatio = '16:9') 
         const imgPart = parts.find(p => p?.inlineData?.data);
         if (imgPart?.inlineData?.data) {
           const blobUrl = base64ToBlobUrl(imgPart.inlineData.data, imgPart.inlineData.mimeType || 'image/png');
-          return { url: blobUrl, type: 'image', source: `Gemini Native AI Image (${model})` };
+          return { url: blobUrl, type: 'image', source: `Gemini Native AI Image (${model})`, sourceBadge: '🎨 AI CINEMA', isInternet: true };
         }
       } else if (res.status === 429 || res.status === 403 || res.status === 400) {
         geminiImageUnavailableUntil = Date.now() + 180000;
@@ -853,7 +853,7 @@ async function generateNarrativeMatchedAiStill(scene, width, height, settings, a
       if (ct.includes('image')) {
         const blob = await imgRes.blob();
         if (blob.size > 5000) {
-          return { url: URL.createObjectURL(blob), type: 'image', source: 'AI Photorealistic (100% Sesuai Narasi)' };
+          return { url: URL.createObjectURL(blob), type: 'image', source: 'AI Photorealistic (100% Sesuai Narasi)', sourceBadge: '🎨 AI CINEMA', isInternet: true };
         }
       }
     } else if (imgRes.status === 503 || imgRes.status === 429 || imgRes.status === 401 || imgRes.status === 402) {
@@ -957,7 +957,7 @@ function reserveVisualId(id) {
   inFlightVisualIds.add(id);
   recentlyUsedVisualUrls.delete(id); // move to most-recent end (FIFO rotation!)
   recentlyUsedVisualUrls.add(id);
-  while (recentlyUsedVisualUrls.size > 60) {
+  while (recentlyUsedVisualUrls.size > 250) {
     const oldest = recentlyUsedVisualUrls.values().next().value;
     recentlyUsedVisualUrls.delete(oldest);
   }
@@ -1017,7 +1017,7 @@ async function fetchVerifiedDocumentaryPhoto(scene, width, height) {
         const blob = await res.blob();
         if (blob.size > 4000) {
           inFlightVisualIds.delete(cand.id);
-          return { url: URL.createObjectURL(blob), type: 'image', source: 'HD Modern Documentary (Anti-Duplikat)' };
+          return { url: URL.createObjectURL(blob), type: 'image', source: 'HD Modern Documentary (Anti-Duplikat)', sourceBadge: '📸 HD EDITORIAL', isInternet: true };
         }
       }
     } catch {}
@@ -1048,20 +1048,46 @@ export async function persistInternetMediaToLocalBroll(remoteUrl, filename, isLo
   return null;
 }
 
-// Domain-matched real moving HD video fallback queries for Wikimedia Commons (100% live-verified!)
+// Expanded 45+ Domain-Matched Moving HD Video Queries (Shuffled so consecutive scenes/videos NEVER repeat!)
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 function getBroadMovingVideoQueries(scene) {
-  const ctx = `${scene.stockKeyword || ''} ${scene.headline || ''} ${scene.narration || ''}`.toLowerCase();
-  const list = [];
-  if (/(ai|robot|machine|automat|humanoid|drone|future|chip|semiconductor)/i.test(ctx)) list.push('robotics technology', 'drone flight', 'computer typing');
-  if (/(code|software|laptop|hack|cyber|server|data|cloud|internet|digital|app|tech|screen)/i.test(ctx)) list.push('computer typing', 'server data center', 'technology screen');
-  if (/(money|stock|wealth|finance|invest|market|bank|economy|dollar|billion|crypto|business|company|startup|job|work)/i.test(ctx)) list.push('stock market business', 'city skyline aerial', 'office meeting');
-  if (/(science|lab|medical|health|brain|dna|research|drug|doctor|energy|climate|solar|wind)/i.test(ctx)) list.push('laboratory science', 'wind turbine energy', 'microscope biology');
-  if (/(space|nasa|rocket|mars|satellite|planet|earth|universe|launch)/i.test(ctx)) list.push('space earth orbit', 'rocket launch', 'robotics technology');
-  if (/(city|traffic|street|crowd|people|society|news|world|global|night|urban)/i.test(ctx)) list.push('city traffic night', 'people walking street', 'city skyline aerial');
-  if (/(mind|focus|habit|calm|stoic|nature|life|stress|quiet|ocean|forest|mountain)/i.test(ctx)) list.push('ocean waves nature', 'forest sunlight', 'mountain clouds timelapse');
-  // Always ensure universal high-quality moving B-roll fallbacks
-  list.push('city traffic night', 'computer typing', 'city skyline aerial', 'ocean waves nature');
-  return [...new Set(list)];
+  const ctx = `${scene.stockKeyword || ''} ${(scene.stockQueries || []).join(' ')} ${scene.headline || ''} ${scene.narration || ''}`.toLowerCase();
+  const domain = [];
+  if (/(ai|robot|machine|automat|humanoid|drone|future|chip|semiconductor|factory)/i.test(ctx)) {
+    domain.push('robotics technology', 'factory automation robot', 'drone aerial flight', 'electronics microchip', 'autonomous vehicle', 'futuristic technology');
+  }
+  if (/(code|software|laptop|hack|cyber|server|data|cloud|internet|digital|app|tech|screen|tool|agent)/i.test(ctx)) {
+    domain.push('computer typing', 'server room data', 'software coding laptop', 'modern office technology', 'smartphone screen', 'circuit board closeup');
+  }
+  if (/(money|stock|wealth|finance|invest|market|bank|economy|dollar|billion|crypto|business|company|startup|job|work|salary|tax)/i.test(ctx)) {
+    domain.push('stock exchange trading', 'financial district skyline', 'business meeting office', 'shipping port cargo', 'bank architecture', 'downtown skyscrapers timelapse');
+  }
+  if (/(science|lab|medical|health|brain|dna|research|doctor|energy|climate|solar|wind|sleep|sugar|aging|longevity)/i.test(ctx)) {
+    domain.push('laboratory research', 'microscope cells biology', 'wind turbine renewable', 'solar panels aerial', 'hospital medical technology', 'human brain scan');
+  }
+  if (/(space|nasa|rocket|mars|satellite|planet|earth|universe|launch|ocean|deep|ancient|mystery|history)/i.test(ctx)) {
+    domain.push('earth from space orbit', 'rocket launchpad', 'deep ocean underwater', 'observatory telescope stars', 'ancient ruins aerial', 'glacier ice landscape');
+  }
+  if (/(city|traffic|street|crowd|people|society|news|world|global|night|urban|commute|train)/i.test(ctx)) {
+    domain.push('city traffic night timelapse', 'pedestrians crossing street', 'subway train station', 'tokyo new york skyline', 'highway lights night', 'airport terminal people');
+  }
+  if (/(mind|focus|habit|calm|stoic|nature|life|stress|quiet|ocean|forest|mountain|psychology|alone|silence)/i.test(ctx)) {
+    domain.push('ocean waves aerial', 'misty forest sunrise', 'mountain clouds timelapse', 'person walking sunset', 'rain window city', 'coffee shop working');
+  }
+  const universal = shuffleArray([
+    'modern architecture aerial', 'city highway timelapse', 'sunrise horizon clouds',
+    'people walking downtown', 'workspace laptop desk', 'ocean coastline drone',
+    'train moving landscape', 'bridge lights night'
+  ]);
+  return [...new Set([...shuffleArray(domain), ...universal])];
 }
 
 // Helper: Live Free Internet Video Hunter (Wikimedia Commons 1080p .webm + NASA Public Domain HD .mp4 — ZERO API KEY!)
@@ -1146,11 +1172,13 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
   const queryAttempts = buildSmartSceneSearchQueries(scene);
   const slugBase = (queryAttempts[0] || 'scene').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24);
 
-  // SOURCE A: Wikimedia Commons Live HD .webm Video Search with REAL extmetadata Semantic Scoring!
+  // SOURCE A: Wikimedia Commons Live HD .webm Video Search with Dynamic Offset + extmetadata Semantic Scoring!
   const wikiCandidates = [];
-  for (const qTry of queryAttempts.slice(0, 3)) {
+  const wikiOffsets = [0, 12];
+  for (const qTry of queryAttempts.slice(0, 4)) {
+    for (const gsrOffset of wikiOffsets) {
     try {
-      const wikiVidApi = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:video ' + qTry)}&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url|mime|size|extmetadata&format=json&origin=*`;
+      const wikiVidApi = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:video ' + qTry)}&gsrnamespace=6&gsrlimit=14&gsroffset=${gsrOffset}&prop=imageinfo&iiprop=url|mime|size|extmetadata&format=json&origin=*`;
       const wRes = await proxyFetch(wikiVidApi, { timeoutMs: 8500 });
       if (!wRes.ok) continue;
       const wData = await wRes.json();
@@ -1188,9 +1216,11 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
           matchedQuery: qTry,
         });
       }
-      // Stop searching early if we already found a strong semantic match!
-      if (wikiCandidates.some(c => c.score >= 16)) break;
+      // Stop paging this query once we found fresh candidates
+      if (wikiCandidates.length >= 3) break;
     } catch {}
+    }
+    if (wikiCandidates.some(c => c.score >= 15)) break;
   }
 
   if (wikiCandidates.length > 0) {
@@ -1207,6 +1237,8 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
           url: saved.url,
           type: 'video',
           source: `Internet Video Auto-Download (Wikimedia HD • Match ${Math.round(chosen.score)})`,
+          sourceBadge: '🌐 WIKIMEDIA HD',
+          isInternet: true,
           downloadedToBroll: true,
           internetTitle: chosen.title.replace(/^File:/i, ''),
           matchScore: chosen.score,
@@ -1218,6 +1250,8 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
       url: chosen.url,
       type: 'video',
       source: `Internet Video Live Stream (Wikimedia HD • Match ${Math.round(chosen.score)})`,
+      sourceBadge: '🌐 WIKIMEDIA HD',
+      isInternet: true,
       internetTitle: chosen.title.replace(/^File:/i, ''),
       matchScore: chosen.score,
     };
@@ -1260,6 +1294,8 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
                     url: saved.url,
                     type: 'video',
                     source: `Internet Video Auto-Download (NASA HD • Match ${Math.round(score)})`,
+                    sourceBadge: '🌐 NASA HD',
+                    isInternet: true,
                     downloadedToBroll: true,
                     internetTitle: it.data?.[0]?.title || nasaId,
                     matchScore: score,
@@ -1274,6 +1310,8 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
                       url: URL.createObjectURL(blob),
                       type: 'video',
                       source: `Internet Video Live (NASA HD • Match ${Math.round(score)})`,
+                      sourceBadge: '🌐 NASA HD',
+                      isInternet: true,
                       internetTitle: it.data?.[0]?.title || nasaId,
                       matchScore: score,
                     };
@@ -1287,10 +1325,11 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
     } catch {}
   }
 
-  // SOURCE C (NEW v5.4!): Internet Archive (archive.org) Open Creative Commons / Stock Footage HD .mp4 Hunter!
+  // SOURCE C: Internet Archive (archive.org) Open Creative Commons / Stock Footage HD .mp4 Hunter (Multi-Page!)
   try {
     const qArc = queryAttempts[0] || 'city technology';
-    const arcSearchUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(`(${qArc}) AND mediatype:(movies) AND (collection:(stock_footage) OR subject:(b-roll) OR subject:(stock) OR subject:(timelapse))`)}&fl[]=identifier,title,description,subject&rows=8&page=1&output=json`;
+    const arcPage = 1 + Math.floor(Math.random() * 2);
+    const arcSearchUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(`(${qArc}) AND mediatype:(movies) AND (collection:(stock_footage) OR subject:(b-roll) OR subject:(stock) OR subject:(timelapse))`)}&fl[]=identifier,title,description,subject&rows=12&page=${arcPage}&output=json`;
     const aRes = await proxyFetch(arcSearchUrl, { timeoutMs: 8000 });
     if (aRes.ok) {
       const aData = await aRes.json();
@@ -1323,6 +1362,8 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
                   url: saved.url,
                   type: 'video',
                   source: `Internet Archive Stock Video (Match ${Math.round(score)})`,
+                  sourceBadge: '🌐 ARCHIVE HD',
+                  isInternet: true,
                   downloadedToBroll: true,
                   internetTitle: d.title || d.identifier,
                   matchScore: score,
@@ -1333,6 +1374,8 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
                 url: dlUrl,
                 type: 'video',
                 source: `Internet Archive Live Stream (Match ${Math.round(score)})`,
+                sourceBadge: '🌐 ARCHIVE HD',
+                isInternet: true,
                 internetTitle: d.title || d.identifier,
                 matchScore: score,
               };
@@ -1349,8 +1392,9 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
 // Fetch Visual for a Scene — SEMANTICALLY RANKED MOVING VIDEO FIRST (Veo / Pexels / Pixabay / Smart Internet HD Video + Vision Check)!
 export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', options = {}) {
   const isLocalServer = !!options.isLocalServer;
+  const saveInternetToLocalBroll = options.saveToLocalBroll === true && isLocalServer;
   const verifyWithVision = options.verifyWithVision === true;
-  const mode = settings.visualProvider || 'ai-match';
+  const mode = settings.visualProvider || 'internet-first';
   const isVertical = aspectRatio === '9:16';
   const width = isVertical ? 720 : 1280;
   const height = isVertical ? 1280 : 720;
@@ -1358,8 +1402,15 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
   if (mode === 'veo') {
     const veoRes = await generateVeoVideoForScene(scene, settings, aspectRatio);
     if (veoRes?.url) return veoRes;
-    const internetVid = await searchInternetVideoForScene(scene, aspectRatio, isLocalServer);
+    const internetVid = await searchInternetVideoForScene(scene, aspectRatio, saveInternetToLocalBroll);
     if (internetVid) return { ...internetVid, warning: veoRes?.error || 'Veo fallback ke Video HD Internet' };
+  }
+
+  if (mode === 'ai-only') {
+    const aiStillOnly = await generateNarrativeMatchedAiStill(scene, width, height, settings, aspectRatio);
+    if (aiStillOnly) return aiStillOnly;
+    const curatedOnly = await fetchVerifiedDocumentaryPhoto(scene, width, height);
+    if (curatedOnly) return curatedOnly;
   }
 
   const searchTerms = buildSmartSceneSearchQueries(scene).slice(0, 3);
@@ -1368,9 +1419,10 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
   if (settings.pexelsApiKey?.trim()) {
     const orientation = isVertical ? 'portrait' : 'landscape';
     const pexCandidates = [];
-    for (const term of searchTerms.slice(0, 2)) {
+    const pexPage = 1 + Math.floor(Math.random() * 3);
+    for (const term of searchTerms.slice(0, 3)) {
       try {
-        const vidSearchUrl = `https://api.pexels.com/videos/search?query=${encodeURIComponent(term)}&orientation=${orientation}&per_page=10`;
+        const vidSearchUrl = `https://api.pexels.com/videos/search?query=${encodeURIComponent(term)}&orientation=${orientation}&per_page=12&page=${pexPage}`;
         const vRes = await proxyFetch(vidSearchUrl, { headers: { Authorization: settings.pexelsApiKey.trim() } });
         if (!vRes.ok) continue;
         const vData = await vRes.json();
@@ -1396,7 +1448,7 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
         const binRes = await proxyFetch(best.link, { timeoutMs: 18000 });
         if (binRes.ok) {
           const blob = await binRes.blob();
-          if (blob.size > 15000) return { url: URL.createObjectURL(blob), type: 'video', source: `Pexels HD Video (Smart Match)` };
+          if (blob.size > 15000) return { url: URL.createObjectURL(blob), type: 'video', source: 'Pexels HD Video (Smart Match)', sourceBadge: '🌐 PEXELS HD', isInternet: true };
         }
       } catch {}
     }
@@ -1405,9 +1457,10 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
   // PRIORITY 2: Pixabay Real HD Stock VIDEO (.mp4) — Semantically Ranked by Tags + Anti-Duplicate!
   if (settings.pixabayApiKey?.trim()) {
     const pixCandidates = [];
-    for (const term of searchTerms.slice(0, 2)) {
+    const pixPage = 1 + Math.floor(Math.random() * 3);
+    for (const term of searchTerms.slice(0, 3)) {
       try {
-        const pixUrl = `https://pixabay.com/api/videos/?key=${encodeURIComponent(settings.pixabayApiKey.trim())}&q=${encodeURIComponent(term)}&per_page=10`;
+        const pixUrl = `https://pixabay.com/api/videos/?key=${encodeURIComponent(settings.pixabayApiKey.trim())}&q=${encodeURIComponent(term)}&per_page=12&page=${pixPage}`;
         const pxRes = await proxyFetch(pixUrl);
         if (!pxRes.ok) continue;
         const pxData = await pxRes.json();
@@ -1431,24 +1484,23 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
         const binRes = await proxyFetch(best.link, { timeoutMs: 18000 });
         if (binRes.ok) {
           const blob = await binRes.blob();
-          if (blob.size > 15000) return { url: URL.createObjectURL(blob), type: 'video', source: `Pixabay HD Video (Smart Match)` };
+          if (blob.size > 15000) return { url: URL.createObjectURL(blob), type: 'video', source: 'Pixabay HD Video (Smart Match)', sourceBadge: '🌐 PIXABAY HD', isInternet: true };
         }
       } catch {}
     }
   }
 
   // PRIORITY 3 (REAL MOVING VIDEO — ZERO API KEY!): Smart Semantic Internet Video Hunter (Wikimedia + NASA + Internet Archive)!
-  const internetVid = await searchInternetVideoForScene(scene, aspectRatio, isLocalServer);
+  const internetVid = await searchInternetVideoForScene(scene, aspectRatio, saveInternetToLocalBroll);
   if (internetVid) {
     if (verifyWithVision && settings?.aiApiKey?.trim()) {
       const vCheck = await verifyInternetClipWithVision(internetVid.url, internetVid.internetTitle || scene.stockKeyword, scene, settings);
       if (vCheck.vision) internetVid.visionInfo = vCheck.vision;
       if (vCheck.passed) return internetVid;
-      // If Gemini Vision caught an off-topic/blank internet video, try once more with next query or fallback to narrative-matched AI image!
       const retryVid = await searchInternetVideoForScene(
         { ...scene, stockQueries: (scene.stockQueries || []).slice(1) },
         aspectRatio,
-        isLocalServer
+        saveInternetToLocalBroll
       );
       if (retryVid) return retryVid;
     } else {

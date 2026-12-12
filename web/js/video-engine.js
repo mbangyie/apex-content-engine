@@ -406,10 +406,11 @@ export class VideoStudioEngine {
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // Dynamic editorial pacing: Scene 0 Hook gets energetic momentum, mid scenes get silky cinema glide, climax gets pull-back reveal
+    // Broadcast editorial pacing: guarantee strictly alternating camera motions across consecutive scenes!
     const isHook = index === 0;
     const isClimax = index === this.activeScenes.length - 1;
-    const motionMode = isHook ? 'zoom-in' : (isClimax ? 'zoom-out' : (scene.motion || 'zoom-in'));
+    const alternatingModes = ['zoom-in', 'pan-right', 'zoom-out', 'pan-left'];
+    const motionMode = isHook ? 'zoom-in' : (isClimax ? 'zoom-out' : alternatingModes[index % alternatingModes.length]);
     const intensity = isHook ? 1.25 : 0.92;
 
     let drewVisual = false;
@@ -658,8 +659,8 @@ export class VideoStudioEngine {
         ctx.save();
         const wmFontSize = Math.round(isVert ? w * 0.025 : h * 0.022);
         ctx.font = `700 ${wmFontSize}px "Inter", "Segoe UI", sans-serif`;
-        const wmText = handle;
-        const wmW = ctx.measureText(wmText).width + 24;
+        const wmText = `●  ${handle}`;
+        const wmW = ctx.measureText(wmText).width + 28;
         const wmH = wmFontSize + 14;
         const wmX = w - wmW - (isVert ? 24 : 30);
         const wmY = isVert ? 34 : 26;
@@ -688,7 +689,12 @@ export class VideoStudioEngine {
     progGrad.addColorStop(0, accent);
     progGrad.addColorStop(1, '#facc15');
     ctx.fillStyle = progGrad;
-    ctx.fillRect(0, h - 6, w * overallProgress, 6);
+    const progW = w * overallProgress;
+    ctx.fillRect(0, h - 6, progW, 6);
+    if (progW > 4) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.max(0, progW - 3), h - 6, 3, 6);
+    }
   }
 
   drawProceduralCinemaBackdrop(ctx, w, h, accent, t, sceneIdx) {
