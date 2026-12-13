@@ -1,7 +1,7 @@
 // Global + Indonesia Omni-Genre Fast-Monetization & YPP/COPPA Intelligence Engine (v6.0 PRO)
 
 export const TARGET_MARKETS = [
-  { code: 'ID', lang: 'id', name: '🇮🇩 Indonesia (Viral Cepat & Bahasa Indonesia)', rpmMultiplier: 0.35, currency: 'IDR', peakTimesWIB: ['11:30 / 16:30 / 19:30 WIB (Prime Time Indonesia)'] },
+  { code: 'ID', lang: 'id', name: '🇮🇩 Indonesia (Viral Cepat & Bahasa Indonesia)', rpmMultiplier: 0.35, currency: 'IDR', peakTimesWIB: ['11:30 / 16:00 / 19:00 WIB (Prime Time Indonesia)'] },
   { code: 'US', lang: 'en', name: '🇺🇸 United States (Tier-1 #1 RPM)', rpmMultiplier: 1.45, currency: 'USD', peakTimesWIB: ['12:00 / 15:00 / 18:00 New York (otomatis EST/EDT)'] },
   { code: 'AU', lang: 'en', name: '🇦🇺 Australia (Tier-1 High CPM)', rpmMultiplier: 1.35, currency: 'AUD', peakTimesWIB: ['12:00 / 15:00 / 17:00 Sydney (otomatis AEST/AEDT)'] },
   { code: 'CA', lang: 'en', name: '🇨🇦 Canada (Tier-1 Strong RPM)', rpmMultiplier: 1.28, currency: 'CAD', peakTimesWIB: ['12:00 / 15:00 / 18:00 Toronto (otomatis EST/EDT)'] },

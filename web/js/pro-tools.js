@@ -29,20 +29,20 @@ export function deleteCloudProject(id) {
 export const UPLOAD_STAGES = [
   { id: 'ready_to_upload', label: '📦 Siap Upload (Bundle Lengkap)' },
   { id: 'uploading', label: '⬆️ Sedang Mengupload ke YouTube...' },
+  { id: 'upload_failed', label: '❌ Upload Gagal (Klik Upload Ulang)' },
   { id: 'scheduled_on_youtube', label: '⏰ Terjadwal Otomatis di YouTube' },
   { id: 'published', label: '🟢 Tayang & Monetisasi Aktif' },
   { id: 'draft', label: '📝 Draft / Persiapan' },
 ];
 
-// v5.5: Golden Prime Times defined in the TARGET AUDIENCE'S OWN LOCAL CLOCK (IANA time zone),
+// v6.2: Golden Prime Times defined in the TARGET AUDIENCE'S OWN LOCAL CLOCK (IANA time zone),
 // so Daylight Saving Time (EST<->EDT, GMT<->BST, CET<->CEST, AEST<->AEDT) is handled automatically.
-// Strategy: publish 2–5 hours BEFORE the local evening viewing peak (19:00–22:00) so YouTube has time
-// to process HD, index and test the video before the audience arrives.
+// Strategy: publish 1–3 hours BEFORE local viewing peaks so YouTube finishes HD processing & indexing right as viewers arrive.
 export const GOLDEN_SLOTS_CONFIG = {
   ID: { tz: 'Asia/Jakarta', abbrLocale: 'id-ID', slots: [
     { h: 11, m: 30, tag: 'Jam Makan Siang Indonesia' },
-    { h: 16, m: 30, tag: 'Pulang Kerja & Sekolah ID' },
-    { h: 19, m: 30, tag: 'Prime Time Malam Indonesia' },
+    { h: 16, m: 0, tag: 'Pulang Sekolah & Kerja ID' },
+    { h: 19, m: 0, tag: 'Prime Time Malam Indonesia' },
   ] },
   US: { tz: 'America/New_York', abbrLocale: 'en-US', slots: [
     { h: 12, m: 0, tag: 'US Lunch Break' },
@@ -120,8 +120,15 @@ function buildSlotLabel(utcMs, cfg, slot) {
   return `${wibHm} WIB (${pad2(slot.h)}:${pad2(slot.m)} ${abbr} ${slot.tag})`;
 }
 
-// Only slots that are REALLY taken on YouTube (or reserved in the last 3 hours) block a golden time.
-// Old rendered-but-never-uploaded test items no longer push the schedule days into the future.
+// Only slots that are REALLY taken on YouTube (queue + cleaned upload history + live YouTube scheduled slots)
+// block a golden time. This prevents double-booking even after Auto-Cleanup hides uploaded videos!
+let remoteOccupiedSlotIsos = [];
+export function setRemoteOccupiedSlots(isoList = []) {
+  remoteOccupiedSlotIsos = Array.isArray(isoList)
+    ? isoList.map(x => { try { return new Date(x).toISOString(); } catch { return ''; } }).filter(Boolean)
+    : [];
+}
+
 function collectOccupiedSlotIsos(existingItems = [], excludeId = null) {
   const now = Date.now();
   const out = new Set();
@@ -132,6 +139,18 @@ function collectOccupiedSlotIsos(existingItems = [], excludeId = null) {
     const reallyScheduled = x.stage === 'scheduled_on_youtube' || x.stage === 'uploading' || x.stage === 'published';
     const freshReservation = x.stage === 'ready_to_upload' && x.createdAt && (now - new Date(x.createdAt).getTime()) < 3 * 3600 * 1000;
     if (reallyScheduled || freshReservation || x.manualSlot) out.add(new Date(t).toISOString());
+  }
+  // CRITICAL v6.2 FIX: Also include future slots from Upload History (which stay remembered after Auto-Cleanup removes the queue card!)
+  for (const h of loadUploadHistory()) {
+    const iso = h.ytConfirmedPublishAt || h.publishAtIso;
+    if (!iso) continue;
+    const t = new Date(iso).getTime();
+    if (t > now) out.add(new Date(t).toISOString());
+  }
+  // Also include live scheduled publishAt slots fetched from the user's real YouTube channel (syncs PC <-> HP!)
+  for (const iso of remoteOccupiedSlotIsos) {
+    const t = new Date(iso).getTime();
+    if (t > now) out.add(new Date(t).toISOString());
   }
   return out;
 }
@@ -351,6 +370,7 @@ export function addUploadHistoryRecord(item, uploadData = {}, cleanedFiles = tru
     market: item.market || 'US',
     dateStr: item.dateStr || '',
     timeWib: item.timeWib || '',
+    publishAtIso: uploadData.ytConfirmedPublishAt || item.publishAtIso || null,
     videoId: uploadData.videoId || item.youtubeVideoId || '',
     watchUrl: uploadData.videoId ? `https://youtu.be/${uploadData.videoId}` : (item.youtubeVideoId ? `https://youtu.be/${item.youtubeVideoId}` : ''),
     studioUrl: uploadData.studioUrl || item.youtubeStudioUrl || '',

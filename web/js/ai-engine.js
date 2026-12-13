@@ -7,6 +7,8 @@ import { DUBBING_LANGUAGES } from './audio-engine.js';
 const DIRECT_CORS_HOSTS = new Set([
   'generativelanguage.googleapis.com',
   'commons.wikimedia.org',
+  'en.wikipedia.org',
+  'id.wikipedia.org',
   'thumb.wikimedia.org',
   'upload.wikimedia.org',
   'images.unsplash.com',
@@ -296,7 +298,7 @@ Polish the title, pinnedComment, and scene narrations so they:
 2. Contain ZERO generic AI clichés ("In today's fast-paced world", "Let's dive in", "Delve into", "Di era digital yang serba cepat", "Mari kita selami lebih dalam", "Tanpa basa-basi lagi").
 3. Have a magnetic 0-3 second Hook in Scene 0, an escalating open-loop bridge in mid-scenes, and clean natural spoken ${isIdProj ? 'Bahasa Indonesia (luwes & menarik)' : 'English'} (NO markdown *, #, or [brackets]).
 Keep the EXACT same scene count and array order.`,
-        `Issues detected:\n- ${issues.join('\n- ')}\n\nCurrent script JSON:\n${JSON.stringify(payload)}\n\nReturn JSON with exact keys: { "selectedTitle": "string", "pinnedComment": "string", "scenes": [{ "idx": 0, "headline": "2-4 WORDS CAPS", "narration": "clean spoken English" }] }`
+        `Issues detected:\n- ${issues.join('\n- ')}\n\nCurrent script JSON:\n${JSON.stringify(payload)}\n\nIMPORTANT: Keep the EXACT same concrete subject/topic in every scene so visuals stay 100% synced with narration! Return JSON with exact keys: { "selectedTitle": "string", "pinnedComment": "string", "scenes": [{ "idx": 0, "headline": "2-4 WORDS CAPS", "narration": "${isIdProj ? 'clean natural spoken Bahasa Indonesia' : 'clean spoken English'}" }] }`
       );
 
       if (fixed && Array.isArray(fixed.scenes) && fixed.scenes.length === (project.scenes || []).length) {
@@ -355,6 +357,7 @@ function extractJsonFromText(text) {
 }
 
 let discoveredGeminiFlashModels = null;
+let verifiedWorkingGeminiModel = '';
 
 function normalizeGeminiModelName(raw) {
   return String(raw || '')
@@ -399,11 +402,14 @@ async function discoverLiveGeminiFlashModels(apiKey) {
 
 function getInitialGeminiCandidates(settings) {
   const requested = normalizeGeminiModelName(settings?.aiModel);
+  const cleanReq = (requested && !/^gemini-(3\.5|3\.0|2\.5|2\.0)-/i.test(requested)) ? requested : '';
   return Array.from(new Set([
-    requested || 'gemini-3.5-flash-lite',
-    'gemini-3.5-flash-lite',
-    'gemini-3.5-flash',
-    'gemini-3.0-flash',
+    verifiedWorkingGeminiModel,
+    cleanReq,
+    'gemini-3.1-flash-lite',
+    'gemini-3-flash-preview',
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest',
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
   ].filter(Boolean)));
@@ -443,6 +449,7 @@ async function callLLM(settings, systemPrompt, userPrompt) {
         const data = await res.json();
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
         const parsed = extractJsonFromText(text);
+        verifiedWorkingGeminiModel = model;
         if (parsed && typeof parsed === 'object') parsed.__usedModel = model;
         return { ok: true, parsed };
       }
@@ -522,6 +529,37 @@ const CREATIVE_ANGLES = [
   { name: 'Behavioral Psychology Deep-Dive', hookStyle: 'Explain the hidden human psychology and decision triggers driving this phenomenon.' },
 ];
 
+// Indonesian -> English Concrete Visual Subject Extractor (so even local fallback stays 100% ON-TOPIC!)
+const ID_TOPIC_VISUAL_MAP = [
+  { rx: /(kopi|kafe|warung|barista|espresso|latte)/i, en: 'indonesian coffee shop barista', wiki: ['Kopi', 'Kedai kopi', 'Indonesian coffee'], subs: ['coffee', 'cafe', 'barista', 'cup'] },
+  { rx: /(minimarket|toko|warung|ritel|supermarket|belanja|pasar)/i, en: 'indonesia grocery store market', wiki: ['Pasar tradisional', 'Minimarket', 'Supermarket'], subs: ['market', 'store', 'shop', 'grocery'] },
+  { rx: /(gaji|uang|rupiah|tabungan|kaya|miskin|keuangan|finansial|investasi|saham|inflasi|bank|utang)/i, en: 'indonesian rupiah money finance', wiki: ['Rupiah', 'Uang kertas rupiah', 'Bursa Efek Indonesia'], subs: ['rupiah', 'money', 'banknotes', 'finance'] },
+  { rx: /(umkm|bisnis|usaha|dagang|pengusaha|jualan|merek|produk)/i, en: 'southeast asia small business shop', wiki: ['Usaha mikro kecil menengah', 'Pasar tradisional', 'Jakarta'], subs: ['business', 'shop', 'entrepreneur', 'market'] },
+  { rx: /(gula|makanan|minuman|diet|kuliner|masak|nasi|mie|sate|rendang)/i, en: 'indonesian food sugar nutrition', wiki: ['Gula', 'Masakan Indonesia', 'Nasi goreng'], subs: ['food', 'sugar', 'meal', 'nutrition'] },
+  { rx: /(tidur|otak|stres|mental|psikologi|kebiasaan|sehat|tubuh|olahraga|umur|panjang umur|jepang)/i, en: 'human brain sleep health morning', wiki: ['Otak manusia', 'Tidur', 'Kesehatan'], subs: ['brain', 'sleep', 'health', 'wellness'] },
+  { rx: /(pesawat|terbang|bandara|kereta|mobil|motor|ojek|jalan|lalu lintas|macet)/i, en: 'airplane window aviation transport', wiki: ['Pesawat terbang', 'MRT Jakarta', 'Bandar udara'], subs: ['airplane', 'window', 'transport', 'aviation'] },
+  { rx: /(bangunan kuno|candi|borobudur|piramida|sejarah|arsitektur|kuno|kerajaan)/i, en: 'ancient architecture temple pyramid', wiki: ['Borobudur', 'Piramida Giza', 'Machu Picchu'], subs: ['temple', 'pyramid', 'ancient', 'architecture'] },
+  { rx: /(laut|samudra|palung|bawah laut|ikan|paus|hiu|terumbu|karang|pantai)/i, en: 'deep ocean underwater marine life', wiki: ['Palung Mariana', 'Laut dalam', 'Terumbu karang'], subs: ['ocean', 'underwater', 'marine', 'sea'] },
+  { rx: /(luar angkasa|antariksa|planet|roket|nasa|bintang|galaksi|teleskop|bulan|mars)/i, en: 'outer space planet telescope galaxy', wiki: ['Tata Surya', 'Teleskop luar angkasa', 'Galaksi'], subs: ['space', 'planet', 'galaxy', 'telescope'] },
+  { rx: /(lebah|madu|hewan|kucing|anjing|kura-kura|kelinci|penguin|burung|rubah|dinosaurus|hutan|bunga)/i, en: 'wildlife animal nature closeup', wiki: ['Lebah madu', 'Kura-kura', 'Dinosaurus'], subs: ['animal', 'nature', 'wildlife', 'forest'] },
+  { rx: /(robot|ai|kecerdasan buatan|aplikasi|teknologi|hp|smartphone|komputer|laptop|internet)/i, en: 'artificial intelligence robot technology', wiki: ['Kecerdasan buatan', 'Robot', 'Komputer'], subs: ['robot', 'technology', 'computer', 'ai'] },
+  { rx: /(jakarta|bali|bandung|surabaya|yogyakarta|indonesia|nusantara)/i, en: 'jakarta indonesia skyline landmark', wiki: ['Jakarta', 'Bali', 'Indonesia'], subs: ['jakarta', 'indonesia', 'city', 'landmark'] },
+];
+
+function inferTopicVisualAnchor(cleanTopic, isId) {
+  for (const row of ID_TOPIC_VISUAL_MAP) {
+    if (row.rx.test(cleanTopic)) return row;
+  }
+  const cleanWords = (cleanTopic.match(/[a-zA-Z0-9]{4,}/g) || [])
+    .filter(w => !/^(yang|untuk|dengan|dalam|dari|pada|akan|bisa|cara|kenapa|mengapa|fakta|rahasia|ternyata|jangan|kisah|cerita|video|orang|semua|hanya|lebih|paling|tahun|2025|2026|2027)$/i.test(w))
+    .slice(0, 3);
+  return {
+    en: cleanWords.join(' ') || (isId ? 'indonesia modern lifestyle' : 'modern documentary scene'),
+    wiki: cleanWords.length > 0 ? [cleanWords.join(' '), cleanTopic.slice(0, 42)] : [cleanTopic.slice(0, 42)],
+    subs: cleanWords.map(w => w.toLowerCase()),
+  };
+}
+
 // High-Craft Smart Local Content Architect (3 Rotating Script Frameworks — Never Repeats!)
 function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCount, personaId = 'auto-best', madeForKids = false }) {
   const niche = HIGH_RPM_NICHES.find(n => n.id === nicheId) || HIGH_RPM_NICHES[0];
@@ -534,33 +572,34 @@ function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCou
     ? 'animation-3d'
     : 'cinematic';
   const isAnim = visualStyle === 'animation-3d';
+  const anchor = inferTopicVisualAnchor(cleanTopic, isId);
 
   const motions = ['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'zoom-in', 'pan-right'];
 
   if (isId) {
     const idKidsRoles = [
-      { label: '01 • PEMBUKA CERIA', headline: 'PETUALANGAN DIMULAI', narration: `Pernah kepikiran nggak, seperti apa serunya kisah tentang ${cleanTopic}? Yuk kita lihat keajaibannya bersama-sama!`, visualPrompt: `charming 3D Pixar animated scene of a cheerful curious animal explorer smiling in a bright magical sunlit meadow, vibrant pastel colors, soft warm glow`, stockKeyword: `cute animal nature sunshine` },
-      { label: '02 • KEJUTAN LUCU', headline: 'ADA HAL AJAIB!', narration: `Suatu pagi yang cerah, sesuatu yang sangat unik terjadi di sekitar ${cleanTopic}. Semua teman di hutan kecil ikut penasaran dan mendekat!`, visualPrompt: `adorable 3D cartoon forest friends gathering curiously around a glowing golden flower in a cheerful storybook village, Pixar style lighting`, stockKeyword: `forest flowers morning sunlight` },
-      { label: '03 • TEBAK YUK', headline: 'COBA TEBAK!', narration: `Tiba-tiba muncul tantangan kecil yang butuh kecerdikan! Coba tebak, bagaimana cara mereka menyelesaikan masalah ini dengan gembira?`, visualPrompt: `cute 3D animated little hero thinking brightly with sparkles in a colorful whimsical garden, Disney Pixar animation quality`, stockKeyword: `colorful garden rainbow sky` },
-      { label: '04 • KERJA SAMA', headline: 'HEBAT BERSAMA', narration: `Ternyata saat semua saling membantu tanpa menyerah, hal yang tadinya sulit jadi terasa sangat mudah dan menyenangkan!`, visualPrompt: `heartwarming 3D Pixar style scene of happy cute cartoon animals working together building a cozy colorful bridge over a sparkling stream`, stockKeyword: `sparkling stream sunny forest` },
-      { label: '05 • HASIL INDAH', headline: 'BERHASIL HOREE!', narration: `Horee! Berkat kesabaran dan hati yang baik, petualangan ${cleanTopic} berakhir dengan kejutan indah yang bikin semua tersenyum lebar.`, visualPrompt: `joyful 3D animated celebration under a bright rainbow sky with floating colorful balloons and smiling storybook characters, Pixar lighting`, stockKeyword: `rainbow sky happy clouds` },
-      { label: '06 • PESAN BAIK', headline: 'PELAJARAN HARI INI', narration: `Ingat ya teman-teman, kebaikan kecil dan rasa ingin tahu selalu membawa keajaiban besar! Sampai jumpa di cerita seru berikutnya!`, visualPrompt: `cozy golden sunset 3D animation frame of cheerful cartoon friends waving warmly toward the camera from a hilltop, storybook magic`, stockKeyword: `golden sunset meadow hills` },
+      { label: '01 • PEMBUKA CERIA', headline: 'PETUALANGAN DIMULAI', narration: `Pernah kepikiran nggak, seperti apa serunya kisah tentang ${cleanTopic}? Yuk kita lihat keajaibannya bersama-sama!`, visualPrompt: `charming 3D Pixar animated scene illustrating ${anchor.en} in a bright magical sunlit world, vibrant pastel colors, soft warm glow`, stockKeyword: anchor.en },
+      { label: '02 • KEJUTAN LUCU', headline: 'ADA HAL AJAIB!', narration: `Suatu pagi yang cerah, sesuatu yang sangat unik terjadi di sekitar ${cleanTopic}. Semua teman ikut penasaran dan mendekat!`, visualPrompt: `adorable 3D cartoon storybook characters discovering ${anchor.en} in warm morning sunlight, Pixar style lighting`, stockKeyword: `${anchor.en} nature` },
+      { label: '03 • TEBAK YUK', headline: 'COBA TEBAK!', narration: `Tiba-tiba muncul tantangan kecil yang butuh kecerdikan! Coba tebak, bagaimana cara mereka menyelesaikan masalah ini dengan gembira?`, visualPrompt: `cute 3D animated little hero thinking brightly about ${anchor.en} in a colorful whimsical garden, Disney Pixar quality`, stockKeyword: `${anchor.en} closeup` },
+      { label: '04 • KERJA SAMA', headline: 'HEBAT BERSAMA', narration: `Ternyata saat semua saling membantu tanpa menyerah, hal yang tadinya sulit jadi terasa sangat mudah dan menyenangkan!`, visualPrompt: `heartwarming 3D Pixar style scene of happy friends working together around ${anchor.en}, bright colorful lighting`, stockKeyword: `${anchor.en} outdoor` },
+      { label: '05 • HASIL INDAH', headline: 'BERHASIL HOREE!', narration: `Horee! Berkat kesabaran dan hati yang baik, petualangan ${cleanTopic} berakhir dengan kejutan indah yang bikin semua tersenyum lebar.`, visualPrompt: `joyful 3D animated celebration featuring ${anchor.en} under a bright sunny rainbow sky, Pixar lighting`, stockKeyword: `${anchor.en} sunlight` },
+      { label: '06 • PESAN BAIK', headline: 'PELAJARAN HARI INI', narration: `Ingat ya teman-teman, kebaikan kecil dan rasa ingin tahu selalu membawa keajaiban besar! Sampai jumpa di cerita seru berikutnya!`, visualPrompt: `cozy golden sunset 3D animation frame showing ${anchor.en} with smiling storybook friends waving warmly`, stockKeyword: `${anchor.en} sunset` },
     ];
     const idComedyRoles = [
-      { label: '01 • RELATE BANGET', headline: 'INI GUE BANGET', narration: `Jujur saja, kenapa setiap kali berurusan dengan ${cleanTopic}, rencana kita yang tadinya keren banget malah sering berakhir di luar dugaan?`, visualPrompt: `expressive candid shot of a young person staring hilariously confused at a smartphone in a cozy room, warm comedy cinema lighting`, stockKeyword: `person surprised phone comedy` },
-      { label: '02 • EKSPETASI', headline: 'EKSPEKTASI TINGGI', narration: `Di kepala, semuanya kelihatan rapi dan penuh percaya diri. Rasanya tinggal satu langkah lagi langsung jadi orang paling produktif sedunia!`, visualPrompt: `confident smiling person sketching grand plans on a desk with coffee cup, bright crisp modern comedy film look`, stockKeyword: `person confident laptop coffee` },
-      { label: '03 • REALITA KOCAK', headline: 'TAPI REALITANYA...', narration: `Tapi tunggu dulu—baru lima menit berjalan, fokus mendadak buyar dan hal-hal receh soal ${cleanTopic} justru muncul beruntun tanpa ampun.`, visualPrompt: `funny relatable shot of a distracted person surrounded by sticky notes looking dramatically at a clock, vibrant natural lighting`, stockKeyword: `person distracted office desk` },
-      { label: '04 • PLOT TWIST', headline: 'NAH INI LUCUNYA', narration: `Lucunya lagi, semakin keras kita mencoba terlihat tenang, semakin aneh keputusan spontan yang kita ambil detik berikutnya!`, visualPrompt: `candid humorous reaction of friends laughing together at a cafe table over a phone screen, warm documentary film grain`, stockKeyword: `friends laughing cafe phone` },
-      { label: '05 • FAKTA NYATA', headline: 'TERNYATA NORMAL', narration: `Kabar baiknya, hampir semua orang pernah mengalami drama kocak ${cleanTopic} yang sama persis—jadi kamu jelas nggak sendirian.`, visualPrompt: `cheerful crowd walking happily in a lively sunlit city street, warm upbeat cinematography`, stockKeyword: `happy people walking street` },
-      { label: '06 • PANCING KOMEN', headline: 'PERNAH GINI JUGA?', narration: `Ngaku deh di kolom komentar, bagian mana yang paling mirip sama kejadianmu minggu ini? Kirim juga ke temanmu yang persis kayak gini!`, visualPrompt: `smiling energetic host gesturing playfully toward camera in a bright modern studio, crisp cinema bokeh`, stockKeyword: `person smiling talking camera` },
+      { label: '01 • RELATE BANGET', headline: 'INI GUE BANGET', narration: `Jujur saja, kenapa setiap kali berurusan dengan ${cleanTopic}, rencana kita yang tadinya keren banget malah sering berakhir di luar dugaan?`, visualPrompt: `expressive candid shot of a young Indonesian person reacting hilariously to ${anchor.en}, warm comedy cinema lighting`, stockKeyword: anchor.en },
+      { label: '02 • EKSPEKTASI', headline: 'EKSPEKTASI TINGGI', narration: `Di kepala, semuanya kelihatan rapi dan penuh percaya diri soal ${cleanTopic}. Rasanya tinggal satu langkah lagi langsung berhasil!`, visualPrompt: `confident smiling Southeast Asian person planning around ${anchor.en}, bright crisp modern film look`, stockKeyword: `${anchor.en} indonesia` },
+      { label: '03 • REALITA KOCAK', headline: 'TAPI REALITANYA...', narration: `Tapi tunggu dulu—baru lima menit berjalan, fokus mendadak buyar dan hal-hal receh soal ${cleanTopic} justru muncul beruntun tanpa ampun.`, visualPrompt: `funny relatable candid scene in Indonesia showing everyday chaos around ${anchor.en}, natural lighting`, stockKeyword: `${anchor.en} people` },
+      { label: '04 • PLOT TWIST', headline: 'NAH INI LUCUNYA', narration: `Lucunya lagi, semakin keras kita mencoba terlihat tenang menghadapi ${cleanTopic}, semakin aneh keputusan spontan yang kita ambil detik berikutnya!`, visualPrompt: `candid humorous reaction of Indonesian friends laughing together about ${anchor.en}, warm documentary grain`, stockKeyword: `friends laughing cafe indonesia` },
+      { label: '05 • FAKTA NYATA', headline: 'TERNYATA NORMAL', narration: `Kabar baiknya, hampir semua orang pernah mengalami drama kocak ${cleanTopic} yang sama persis—jadi kamu jelas nggak sendirian.`, visualPrompt: `lively sunlit Indonesian street scene connected to ${anchor.en}, warm upbeat cinematography`, stockKeyword: `indonesia street daily life` },
+      { label: '06 • PANCING KOMEN', headline: 'PERNAH GINI JUGA?', narration: `Ngaku deh di kolom komentar, bagian mana yang paling mirip sama kejadianmu minggu ini? Kirim juga ke temanmu yang persis kayak gini!`, visualPrompt: `smiling energetic Southeast Asian creator gesturing playfully in warm studio lighting`, stockKeyword: anchor.en },
     ];
     const idSharpRoles = [
-      { label: '01 • HOOK 3 DETIK', headline: 'FAKTA TERSEMBUNYI', narration: `Coba perhatikan baik-baik soal ${cleanTopic}. Kebanyakan orang mengira sudah paham polanya, padahal angka sebenarnya di tahun 2026 justru berbalik arah.`, visualPrompt: isAnim ? `cinematic 3D Pixar animated wide shot of a thoughtful character standing before a glowing futuristic city skyline at dusk, dramatic warm rim light` : `close-up photorealistic 35mm documentary shot of a focused entrepreneur examining live charts on a laptop in a sunlit studio`, stockKeyword: `person focused laptop analytics` },
-      { label: '02 • JEBAKAN UMUM', headline: 'KESALAHAN FATAL', narration: `Di sinilah sembilan puluh persen orang kehilangan waktu berbulan-bulan. Mereka masih memakai cara lama sementara aturan mainnya sudah berubah diam-diam.`, visualPrompt: isAnim ? `stylized 3D animated street full of hurried characters moving past a glowing golden signpost, atmospheric cinematic lighting` : `wide establishing documentary shot of busy city commuters crossing a modern downtown intersection at golden hour`, stockKeyword: `city commuters walking street` },
-      { label: '03 • OPEN LOOP', headline: 'TAPI TUNGGU DULU', narration: `Tapi tunggu dulu, di sinilah bagian menariknya. Mereka yang berhasil melesat lewat ${cleanTopic} ternyata bukan yang paling lama bekerja, melainkan yang paham mekanismenya.`, visualPrompt: isAnim ? `magical 3D animated workshop where a clever inventor illuminates a holographic blueprint, rich Pixar studio lighting` : `medium Netflix documentary shot of two strategists comparing data on a glass table in a bright modern office`, stockKeyword: `team discussing strategy office` },
-      { label: '04 • MEKANISME NYATA', headline: 'POLA PEMENANG', narration: `Kuncinya ada pada sistem yang bisa diulang: fokus pada satu langkah paling berdampak, ukur respon penonton secara nyata, lalu gandakan yang terbukti berhasil.`, visualPrompt: isAnim ? `vibrant 3D animated clockwork gears turning smoothly with glowing golden sparks in a cozy studio` : `over-the-shoulder cinema shot of a creator editing swiftly on a glowing monitor in a warm modern workspace`, stockKeyword: `creator working computer studio` },
-      { label: '05 • DAMPAK BESAR', headline: 'EFEK BOLA SALJU', narration: `Begitu fondasi pertama berjalan rapi, dampak dari ${cleanTopic} akan menumpuk seperti bola salju setiap minggu dan jauh melampaui cara biasa.`, visualPrompt: isAnim ? `breathtaking 3D animated sunrise over glowing mountains and a peaceful futuristic valley, Studio Ghibli meets Pixar mood` : `aerial sunset timelapse over gleaming modern skyscrapers reflecting golden sunlight`, stockKeyword: `city skyline sunset aerial` },
-      { label: '06 • PENUTUP TAJAM', headline: 'GILIRAN KAMU', narration: `Simpan video ini supaya bisa langsung kamu praktikkan hari ini, dan tulis di komentar sudut pandang mana yang paling membuka matamu!`, visualPrompt: isAnim ? `warm inspiring 3D animated portrait of a smiling hero looking confidently toward the sunrise horizon` : `warm close-up portrait of a charismatic creator speaking into a studio microphone with soft cinematic rim light`, stockKeyword: `creator talking podcast studio` },
+      { label: '01 • HOOK 3 DETIK', headline: 'FAKTA TERSEMBUNYI', narration: `Coba perhatikan baik-baik soal ${cleanTopic}. Kebanyakan orang mengira sudah paham polanya, padahal kenyataan sebenarnya justru berbalik arah.`, visualPrompt: isAnim ? `cinematic 3D Pixar animated wide shot illustrating ${anchor.en}, dramatic warm rim light` : `close-up photorealistic 35mm documentary shot directly depicting ${anchor.en} in authentic setting, crisp natural lighting`, stockKeyword: anchor.en },
+      { label: '02 • JEBAKAN UMUM', headline: 'KESALAHAN FATAL', narration: `Di sinilah sembilan puluh persen orang salah menilai ${cleanTopic}. Mereka masih memakai pandangan lama sementara fakta di lapangan sudah berubah.`, visualPrompt: isAnim ? `stylized 3D animated scene depicting details of ${anchor.en}, atmospheric cinematic lighting` : `wide establishing documentary shot showing real-world context of ${anchor.en}, golden hour natural light`, stockKeyword: `${anchor.en} detail` },
+      { label: '03 • OPEN LOOP', headline: 'TAPI TUNGGU DULU', narration: `Tapi tunggu dulu, di sinilah bagian menariknya. Kunci utama di balik ${cleanTopic} ternyata bukan hal yang paling sering dibicarakan orang.`, visualPrompt: isAnim ? `vivid 3D animated reveal highlighting the hidden mechanism of ${anchor.en}, rich studio lighting` : `medium Netflix documentary close-up showing the key visual proof of ${anchor.en}, natural cinema lighting`, stockKeyword: `${anchor.en} closeup` },
+      { label: '04 • MEKANISME NYATA', headline: 'CARA KERJANYA', narration: `Jika dilihat lebih dekat, pola di balik ${cleanTopic} bekerja sangat konsisten dan langsung terasa dampaknya begitu kita paham mekanismenya.`, visualPrompt: isAnim ? `vibrant 3D animated breakdown of ${anchor.en} with clean visual storytelling` : `detailed documentary camera shot examining ${anchor.en} in real action, crisp shallow depth of field`, stockKeyword: `${anchor.en} real` },
+      { label: '05 • DAMPAK BESAR', headline: 'DAMPAK NYATA', narration: `Begitu kita melihat gambaran besarnya, pengaruh ${cleanTopic} jauh lebih luas dari perkiraan kebanyakan orang selama ini.`, visualPrompt: isAnim ? `breathtaking 3D animated panoramic view tied to ${anchor.en}, Studio Ghibli meets Pixar mood` : `wide cinematic panoramic documentary shot connected to ${anchor.en}, warm sunset lighting`, stockKeyword: `${anchor.en} wide` },
+      { label: '06 • PENUTUP TAJAM', headline: 'MENURUTMU GIMANA?', narration: `Simpan video ini supaya nggak lupa, dan tulis di komentar fakta mana soal ${cleanTopic} yang paling mengejutkan menurutmu!`, visualPrompt: isAnim ? `warm inspiring 3D animated closing scene reflecting ${anchor.en} at golden sunrise` : `memorable warm golden-hour closing documentary frame highlighting ${anchor.en}`, stockKeyword: anchor.en },
     ];
     const pickedIdRoles = (madeForKids || niche.id === 'kids-edutainment' || personaId === 'kids-magical')
       ? idKidsRoles
@@ -577,8 +616,9 @@ function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCou
         narration: base.narration,
         visualPrompt: base.visualPrompt,
         stockKeyword: base.stockKeyword,
-        stockQueries: [base.stockKeyword],
-        requiredSubjects: base.stockKeyword.split(/\s+/).filter(w => w.length >= 3).slice(0, 4),
+        stockQueries: [base.stockKeyword, anchor.en],
+        wikiEntities: anchor.wiki,
+        requiredSubjects: Array.from(new Set([...anchor.subs, ...base.stockKeyword.split(/\s+/).filter(w => w.length >= 3)])).slice(0, 4),
         topicContext: cleanTopic,
         nicheId: niche.id,
         visualStyle,
@@ -883,7 +923,8 @@ Return strictly valid JSON with this exact shape:
       "narration": "${wordRule}",
       "visualPrompt": "${visualPromptSpec}",
       "requiredSubjects": ["2 to 4 literal concrete ENGLISH nouns that MUST appear on screen for this exact sentence and topic"],
-      "stockKeyword": "2-3 literal concrete ENGLISH words depicting this exact sentence and topic",
+      "wikiEntities": [${isId ? '"exact concrete Indonesian or English Wikipedia/Wikimedia topic entity (e.g. Borobudur, Kopi tubruk, Rupiah, Jakarta, Piramida Giza, Palung Mariana)", "second concrete visual entity matching THIS scene"' : '"exact concrete English Wikipedia/Wikimedia entity for THIS scene", "second concrete real-world object or place"'}],
+      "stockKeyword": "2-3 literal concrete ENGLISH words depicting this exact sentence and topic (NEVER generic filler like 'person thinking' or 'city street' unless spoken)",
       "stockQueries": ["exact concrete ENGLISH subject+action 2-3 words", "closely related literal ENGLISH visual 2-3 words", "specific concrete topic object/place 2-3 words"],
       "visualMood": "dramatic | focused | energetic | calm | futuristic | inspiring",
       "motion": "zoom-in | zoom-out | pan-left | pan-right",
@@ -925,6 +966,9 @@ Return strictly valid JSON with this exact shape:
           stockQueries: Array.isArray(s.stockQueries) && s.stockQueries.length > 0
             ? s.stockQueries.map(q => String(q || '').trim()).filter(Boolean).slice(0, 3)
             : [s.stockKeyword || topic.split(' ').slice(0, 3).join(' ')],
+          wikiEntities: Array.isArray(s.wikiEntities) && s.wikiEntities.length > 0
+            ? s.wikiEntities.map(q => String(q || '').trim()).filter(Boolean).slice(0, 3)
+            : [],
           requiredSubjects: Array.isArray(s.requiredSubjects) && s.requiredSubjects.length > 0
             ? s.requiredSubjects.map(q => String(q || '').toLowerCase().trim()).filter(Boolean).slice(0, 5)
             : String(s.stockKeyword || '').toLowerCase().split(/\s+/).filter(w => w.length >= 3).slice(0, 4),
@@ -1046,9 +1090,11 @@ async function generateVeoVideoForScene(scene, settings, aspectRatio = '16:9') {
   return { error: 'Model Google Veo belum tersedia di akun ini (butuh Billing aktif).' };
 }
 
-// Circuit-breakers so temporary rate-limits / 503s skip in 0ms instead of stalling every scene!
+// Circuit-breakers so temporary rate-limits / 503s / 403s skip in 0ms instead of stalling every scene!
 let geminiImageUnavailableUntil = 0;
 let pollinationsDownUntil = 0;
+let openverseDownUntil = 0;
+let stocksnapDownUntil = 0;
 
 function base64ToBlobUrl(b64, mime = 'image/png') {
   const binStr = atob(b64);
@@ -1138,12 +1184,12 @@ async function generateGeminiNativeImage(scene, settings, aspectRatio = '16:9') 
           };
         }
       } else if (res.status === 429 || res.status === 403) {
-        geminiImageUnavailableUntil = Date.now() + 180000;
+        geminiImageUnavailableUntil = Date.now() + 600000;
         return null;
       }
     } catch {}
   }
-  geminiImageUnavailableUntil = Date.now() + 180000;
+  geminiImageUnavailableUntil = Date.now() + 600000;
   return null;
 }
 
@@ -1189,8 +1235,8 @@ async function generateNarrativeMatchedAiStill(scene, width, height, settings, a
             };
           }
         }
-      } else if (imgRes.status === 401 || imgRes.status === 402) {
-        pollinationsDownUntil = Date.now() + 90000;
+      } else if (imgRes.status === 401 || imgRes.status === 402 || imgRes.status === 502 || imgRes.status === 503) {
+        pollinationsDownUntil = Date.now() + 600000;
         return null;
       } else {
         failCount++;
@@ -1199,7 +1245,7 @@ async function generateNarrativeMatchedAiStill(scene, width, height, settings, a
       failCount++;
     }
   }
-  if (failCount >= 2) pollinationsDownUntil = Date.now() + 45000;
+  if (failCount >= 2) pollinationsDownUntil = Date.now() + 300000;
   return null;
 }
 
@@ -1277,6 +1323,32 @@ const VERIFIED_DOCUMENTARY_PHOTOS = [
   { id: 'photo-1555066931-4365d14bab8c', tags: 'clean programming code syntax screen software automation ai developer' },
   { id: 'photo-1526378722484-bd91ca387e72', tags: 'artificial intelligence concept glowing tech brain digital future innovation' },
   { id: 'photo-1451187580459-43490279c0fa', tags: 'global earth network satellite space internet worldwide scale technology' },
+  // Multi-Genre & Indonesia / Asia / Food / Coffee / Nature / Health / History / Animals Verified HD Photos
+  { id: 'photo-1509042239860-f550ce710b93', tags: 'coffee cup latte cafe barista warung kopi drink morning warm' },
+  { id: 'photo-1495474472287-4d71bcdd2085', tags: 'coffee shop friends cafe table barista espresso cozy conversation' },
+  { id: 'photo-1555939594-58d7cb561ad1', tags: 'delicious street food grill culinary meal restaurant asian dining' },
+  { id: 'photo-1504674900247-0877df9cc836', tags: 'food table dishes nutrition cooking restaurant kitchen culinary' },
+  { id: 'photo-1537996194471-e657df975ab4', tags: 'bali indonesia temple tropical nature culture asia architecture' },
+  { id: 'photo-1518548419970-58e3b4079ab2', tags: 'indonesia rice terrace bali nature green landscape tropical farming' },
+  { id: 'photo-1555899434-94d1368aa7af', tags: 'jakarta indonesia skyline city buildings southeast asia urban night' },
+  { id: 'photo-1542838132-92c53300491e', tags: 'supermarket grocery store shopping aisle retail minimarket market food' },
+  { id: 'photo-1556742049-0cfed4f6a45d', tags: 'retail cashier customer payment shop umkm small business coffee store' },
+  { id: 'photo-1441986300917-64674bd600d8', tags: 'clothing store boutique retail shopping consumer products business' },
+  { id: 'photo-1518709268805-4e9042af9f23', tags: 'deep ocean underwater coral reef marine fish sea blue mystery' },
+  { id: 'photo-1462331940025-496dfbfc7564', tags: 'galaxy stars space universe nebula astronomy cosmos science night' },
+  { id: 'photo-1446776811953-b23d57bd21aa', tags: 'earth space orbit satellite astronaut nasa planet rocket science' },
+  { id: 'photo-1503177119275-0aa32b3a9368', tags: 'egypt pyramid ancient architecture history monument desert engineering' },
+  { id: 'photo-1526392060635-9d6019884377', tags: 'machu picchu ancient ruins stone mountain history engineering architecture' },
+  { id: 'photo-1541781774459-bb2af2f05b55', tags: 'sleeping bedroom rest night tired sleep health brain recovery' },
+  { id: 'photo-1505576399279-565b52d4ac71', tags: 'healthy food fresh fruit vegetables nutrition wellness diet sugar health' },
+  { id: 'photo-1571019613454-1cb2f99b2d8b', tags: 'fitness exercise running workout health morning habit energy body' },
+  { id: 'photo-1532187863486-abf9dbad1b69', tags: 'science laboratory research microscope experiment biology medicine chemistry' },
+  { id: 'photo-1436491865332-7a61a109cc05', tags: 'airplane window clouds sky flight travel aviation transport view' },
+  { id: 'photo-1529156069898-49953e39b3ac', tags: 'friends laughing happy comedy fun people smiling outdoor social' },
+  { id: 'photo-1516589178581-6cd7833ae3b2', tags: 'happy family lifestyle love warm candid smiling people home' },
+  { id: 'photo-1474511320723-9a56873867b5', tags: 'cute fox wildlife animal forest nature story fable creature' },
+  { id: 'photo-1558642452-9d2a7deb7f62', tags: 'honeybee flower bee nature macro honey pollination animal science' },
+  { id: 'photo-1507525428034-b723cf961d3e', tags: 'tropical beach ocean waves coast island paradise nature freedom' },
 ];
 
 // Persistent Anti-Duplicate Visual Memory (survives page reloads + synchronous reservation prevents parallel race duplicates!)
@@ -1314,20 +1386,28 @@ function pickUnusedUrl(urls) {
   return chosen;
 }
 
-// Helper 3: Weighted Semantic Modern HD Documentary Photo (72 Live-Verified 2026 Editorial Photos — Zero Parallel Duplicates!)
+// Helper 3: Weighted Semantic Modern HD Documentary Photo (100 Live-Verified Editorial Photos — Zero Parallel Duplicates + Enforces Forbidden Visuals!)
 async function fetchVerifiedDocumentaryPhoto(scene, width, height) {
   const kwWords = (scene.stockKeyword || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2);
+  const subWords = (scene.requiredSubjects || []).join(' ').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
   const visWords = (scene.visualPrompt || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
   const narWords = `${scene.narration || ''} ${scene.headline || ''}`.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+  const forbidWords = extractConcreteTokens((scene.forbiddenVisuals || []).join(' ')).filter(w => !subWords.includes(w));
 
   const scored = VERIFIED_DOCUMENTARY_PHOTOS.map(item => {
     const tagSet = item.tags.split(/\s+/);
-    let score = Math.random() * 2.6; // healthy tie-breaker so consecutive videos pick distinct top-relevant shots
+    let score = Math.random() * 2.0;
+    for (const fw of forbidWords) {
+      if (tagSet.some(t => t === fw || t.includes(fw))) score -= 25;
+    }
+    for (const w of subWords) {
+      if (tagSet.some(t => t === w || t.includes(w) || w.includes(t))) score += 8;
+    }
     for (const w of kwWords) {
       if (tagSet.some(t => t === w || t.includes(w) || w.includes(t))) score += 6;
     }
     for (const w of visWords) {
-      if (tagSet.some(t => t === w || t.startsWith(w))) score += 4;
+      if (tagSet.some(t => t === w || t.startsWith(w))) score += 3.5;
     }
     for (const w of narWords) {
       if (tagSet.some(t => t === w)) score += 2;
@@ -1335,8 +1415,8 @@ async function fetchVerifiedDocumentaryPhoto(scene, width, height) {
     return { item, score };
   }).sort((a, b) => b.score - a.score);
 
-  // CRITICAL v6.1 FIX: NEVER return random office/laptop/skyscraper photos for unrelated topics (kids, comedy, food, animals, UMKM)!
-  const relevantOnly = scored.filter(s => s.score >= 10);
+  // CRITICAL v6.2 FIX: Strict minimum score >= 12 so unrelated office/laptop/skyscraper photos NEVER leak into Indonesian/Food/History/Animals/Kids scenes!
+  const relevantOnly = scored.filter(s => s.score >= 12);
   if (relevantOnly.length === 0) return null;
 
   const completelyFresh = relevantOnly
@@ -1469,7 +1549,9 @@ const GENERIC_VISUAL_STOPWORDS = new Set([
   'life', 'daily', 'natural', 'lighting', 'light', 'bright', 'warm', 'dark', 'closeup', 'close',
   'wide', 'medium', 'angle', 'frame', 'photo', 'image', 'picture', 'style', 'high', 'quality', 'ultra',
   'photorealistic', 'authentic', 'expression', 'shallow', 'depth', 'field', 'background', 'text',
-  'watermark', 'indonesia', 'indonesian', 'southeast', 'asian', 'global', 'story', 'viral', '2025', '2026', '2027'
+  'watermark', 'global', 'story', 'viral', '2025', '2026', '2027',
+  'yang', 'untuk', 'dengan', 'dalam', 'dari', 'pada', 'akan', 'bisa', 'cara', 'kenapa', 'mengapa',
+  'fakta', 'rahasia', 'ternyata', 'jangan', 'kisah', 'cerita', 'orang', 'semua', 'hanya', 'lebih', 'paling'
 ]);
 
 function extractConcreteTokens(str) {
@@ -1483,15 +1565,28 @@ function evaluateCandidatePrecision(metaText, scene) {
   const hay = String(metaText || '').toLowerCase();
   if (!hay) return { score: 0, matchedSubjects: 0, matchedPrimary: 0 };
 
-  // Hard reject non-B-roll junk (interviews, lectures, logos, diagrams, flags, old archival films, screencasts, tests)
-  if (/(pronunciation|spoken\s+wikipedia|wikipedia|animation_test|test\s+video|camera\s+test|diagram|infographic|logo|flag\s+of|coat\s+of\s+arms|interview|lecture|speech|webinar|press\s+conference|podcast\s+episode|newsreel|parliament|senate\s+hearing|council\s+meeting|189\d|19[0-8]\d|silent\s+film|black\s+and\s+white|screencast|tutorial\s+screen|powerpoint|slideshow)/i.test(hay)) {
+  // Hard reject non-B-roll junk (interviews, lectures, logos, diagrams, flags, maps, paintings, engravings, selfies, politicians, archival scans)
+  if (/(pronunciation|spoken\s+wikipedia|wikipedia|animation_test|test\s+video|camera\s+test|diagram|infographic|logo|flag\s+of|coat\s+of\s+arms|emblem|seal\s+of|map\s+of|locator\s+map|blank\s+map|interview|i\s+am\s+cdc|lecture|speech|webinar|press\s+conference|podcast\s+episode|newsreel|parliament|senate\s+hearing|council\s+meeting|17\d\d|18\d\d|19[0-8]\d|17th\s+century|18th\s+century|19th\s+century|engraving|etching|woodcut|lithograph|painting|paintings|drawing|drawings|illustration|illustrations|sketch|caricature|cartoon\s+strip|selfie|tattoo|sculpture|statue|mosaic|silent\s+film|black\s+and\s+white|screencast|tutorial\s+screen|powerpoint|slideshow|wellcome|journal\s+of|book\s+cover|front\s+cover|signature\s+of|postage\s+stamp|official\s+portrait|president\s+of|minister\s+of|governor\s+of|joko\s+widodo|prabowo)/i.test(hay)) {
     return { score: -100, matchedSubjects: 0, matchedPrimary: 0 };
   }
 
   const subjectTokens = extractConcreteTokens((scene.requiredSubjects || []).join(' '));
+  const entityTokens = extractConcreteTokens((scene.wikiEntities || []).join(' '));
   const primaryTokens = extractConcreteTokens([scene.stockKeyword || '', ...(scene.stockQueries || [])].join(' '));
   const visualTokens = extractConcreteTokens(scene.visualPrompt || '');
   const topicTokens = extractConcreteTokens(scene.topicContext || '');
+
+  // Enforce forbiddenVisuals strictly (unless the token is explicitly required by this scene)
+  const requiredSet = new Set([...subjectTokens, ...entityTokens, ...primaryTokens]);
+  const forbiddenTokens = extractConcreteTokens((scene.forbiddenVisuals || []).join(' '))
+    .filter(w => !requiredSet.has(w));
+  let forbiddenPenalty = 0;
+  for (const fw of forbiddenTokens) {
+    if (hasWordMatch(hay, fw)) forbiddenPenalty += 35;
+  }
+  if (forbiddenPenalty >= 35) {
+    return { score: -45, matchedSubjects: 0, matchedPrimary: 0 };
+  }
 
   let score = 0;
   let matchedSubjects = 0;
@@ -1503,6 +1598,12 @@ function evaluateCandidatePrecision(metaText, scene) {
       matchedSubjects++;
     }
   }
+  for (const w of entityTokens) {
+    if (hasWordMatch(hay, w)) {
+      score += 13;
+      matchedSubjects++;
+    }
+  }
   for (const w of primaryTokens) {
     if (hasWordMatch(hay, w)) {
       score += 10;
@@ -1510,10 +1611,15 @@ function evaluateCandidatePrecision(metaText, scene) {
     }
   }
   for (const w of visualTokens) {
-    if (hasWordMatch(hay, w)) score += 4;
+    if (hasWordMatch(hay, w)) score += 3.5;
   }
   for (const w of topicTokens) {
-    if (hasWordMatch(hay, w)) score += 5;
+    if (hasWordMatch(hay, w)) score += 6;
+  }
+
+  // Regional authenticity boost for Indonesian content when real Indonesian/Southeast Asian setting matches!
+  if (scene.marketCode === 'ID' && (matchedSubjects > 0 || matchedPrimary > 0) && /(indonesia|indonesian|jakarta|bali|java|jawa|bandung|surabaya|yogyakarta|nusantara|southeast\s+asia)/i.test(hay)) {
+    score += 8;
   }
 
   // Slight quality bonus ONLY if there is already a real concrete subject/primary match
@@ -1645,8 +1751,102 @@ Return ONLY valid JSON:
   return { passed: metadataScore >= 24, relevanceScore: metadataScore >= 24 ? 7 : 3, vision: null };
 }
 
-// Openverse Multi-Topic Real HD Photo Search (CC0/CC-BY — Covers food, Indonesia, animals, kids, comedy, science, EVERYTHING!)
+// StockSnap CC0 Public Domain Modern Editorial HD Photo Search (100% Free, Zero API Key, Zero Watermark, Cinema-Grade Modern Photography!)
+async function searchStockSnapCc0Photo(scene, aspectRatio = '16:9') {
+  if (Date.now() < stocksnapDownUntil) return null;
+  const isVert = aspectRatio === '9:16';
+  const queries = buildStrictSceneQueries(scene).slice(0, 3);
+  if (queries.length === 0) return null;
+  const candidates = [];
+
+  for (const qTry of queries) {
+    try {
+      const slugQ = encodeURIComponent(qTry).replace(/%20/g, '+');
+      const apiUrl = `https://stocksnap.io/api/search-photos/${slugQ}/relevance/desc/1`;
+      const res = await proxyFetch(apiUrl, { timeoutMs: 6500, forceProxy: true });
+      if (res.status === 403 || res.status === 429) {
+        stocksnapDownUntil = Date.now() + 600000;
+        return null;
+      }
+      if (!res.ok) continue;
+      const data = await res.json();
+      for (const item of (data?.results || []).slice(0, 24)) {
+        const imgId = item?.img_id;
+        if (!imgId) continue;
+        const key = `stocksnap:${imgId}`;
+        if (recentlyUsedVisualUrls.has(key) || inFlightVisualIds.has(key)) continue;
+        const w = Number(item.img_width || 0);
+        const h = Number(item.img_height || 0);
+        if (w && h) {
+          if (!isVert && h > w * 1.15) continue;
+          if (isVert && w > h * 1.65) continue;
+        }
+        const descText = `${item.tags || ''} ${(Array.isArray(item.keywords) ? item.keywords.join(' ') : '')} ${qTry}`;
+        const ev = evaluateCandidatePrecision(descText, scene);
+        if (ev.score < 12 || (ev.matchedSubjects + ev.matchedPrimary) < 1) continue;
+        const popBonus = Math.min(4, Math.log10(Math.max(10, Number(item.downloads_raw || 10))));
+        candidates.push({
+          key,
+          imgId,
+          url: `https://cdn.stocksnap.io/img-thumbs/960w/${imgId}.jpg`,
+          score: ev.score + popBonus,
+          rawScore: ev.score,
+          tags: String(item.tags || qTry).slice(0, 80),
+        });
+      }
+      if (candidates.some(c => c.rawScore >= 24)) break;
+    } catch {}
+  }
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.score - a.score);
+    for (const best of candidates.slice(0, 3)) {
+      if (inFlightVisualIds.has(best.key)) continue;
+      reserveVisualId(best.key);
+      try {
+        const imgRes = await proxyFetch(best.url, { timeoutMs: 10000, forceProxy: true });
+        if (imgRes.ok) {
+          const ct = imgRes.headers.get('content-type') || '';
+          if (ct.includes('image')) {
+            const blob = await imgRes.blob();
+            if (blob.size > 8000) {
+              inFlightVisualIds.delete(best.key);
+              return {
+                url: URL.createObjectURL(blob),
+                type: 'image',
+                source: `StockSnap CC0 HD (Skor ${Math.round(best.rawScore)})`,
+                sourceBadge: '📸 EDITORIAL HD',
+                isInternet: true,
+                internetTitle: best.tags,
+                precisionScore: Math.min(97, 70 + Math.round(best.rawScore)),
+              };
+            }
+          }
+        }
+      } catch {}
+      inFlightVisualIds.delete(best.key);
+      recentlyUsedVisualUrls.delete(best.key);
+    }
+  }
+  return null;
+}
+
+// Wikimedia/Wikipedia JSON helper: tries direct browser CORS first, seamlessly falls back to backend proxy (with proper Wikimedia UA) on 429/network!
+async function fetchWikimediaApiJson(apiUrl, timeoutMs = 7500) {
+  try {
+    const directRes = await proxyFetch(apiUrl, { timeoutMs });
+    if (directRes.ok) return await directRes.json();
+    if (directRes.status === 429 || directRes.status === 403) {
+      const proxied = await proxyFetch(apiUrl, { timeoutMs, forceProxy: true });
+      if (proxied.ok) return await proxied.json();
+    }
+  } catch {}
+  return null;
+}
+
+// Openverse Multi-Topic Real HD Photo Search (CC0/CC-BY — instant circuit-breaker on 403!)
 async function searchStrictOpenversePhoto(scene) {
+  if (Date.now() < openverseDownUntil) return null;
   const queries = buildStrictSceneQueries(scene);
   if (queries.length === 0) return null;
   const candidates = [];
@@ -1654,7 +1854,11 @@ async function searchStrictOpenversePhoto(scene) {
   for (const qTry of queries.slice(0, 2)) {
     try {
       const api = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(qTry)}&page_size=12&mature=false&filter_dead=true`;
-      const res = await proxyFetch(api, { timeoutMs: 7500 });
+      const res = await proxyFetch(api, { timeoutMs: 6500 });
+      if (res.status === 403 || res.status === 429) {
+        openverseDownUntil = Date.now() + 600000;
+        return null;
+      }
       if (!res.ok) continue;
       const data = await res.json();
       for (const item of (data?.results || [])) {
@@ -1677,7 +1881,6 @@ async function searchStrictOpenversePhoto(scene) {
     for (const best of candidates.slice(0, 2)) {
       reserveVisualId(best.url);
       try {
-        // Fetch into same-origin Blob so Vision & Canvas NEVER hit CORS taint!
         const imgRes = await proxyFetch(best.url, { timeoutMs: 9000 });
         if (imgRes.ok) {
           const ct = imgRes.headers.get('content-type') || '';
@@ -1702,19 +1905,90 @@ async function searchStrictOpenversePhoto(scene) {
   return null;
 }
 
-// Strict Wikimedia Commons HD Photo Search (Real concrete photos ONLY when exact subjects match!)
+// Bilingual Wikipedia Exact Entity HD Photo Search (id.wikipedia.org + en.wikipedia.org — 100% Free, 200-OK, Iconic On-Topic Visuals!)
+async function searchWikipediaEntityPhotos(scene, width, height) {
+  const isVert = height > width;
+  const isId = scene.marketCode === 'ID';
+  const rawEntities = [
+    ...(Array.isArray(scene.wikiEntities) ? scene.wikiEntities : []),
+    ...buildStrictSceneQueries(scene),
+  ].map(q => String(q || '').trim()).filter(q => q.length >= 3);
+  const queries = Array.from(new Set(rawEntities)).slice(0, 4);
+  if (queries.length === 0) return null;
+
+  const langs = isId ? ['id', 'en'] : ['en'];
+  const candidates = [];
+
+  for (const qTry of queries) {
+    for (const lang of langs) {
+      try {
+        const api = `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(qTry)}&gsrlimit=6&prop=pageimages|description&piprop=thumbnail&pithumbsize=${Math.max(width, 1280)}&format=json&origin=*`;
+        const data = await fetchWikimediaApiJson(api, 7000);
+        if (!data?.query?.pages) continue;
+        for (const p of Object.values(data.query.pages)) {
+          const thumb = p?.thumbnail;
+          const imgUrl = thumb?.source;
+          if (!imgUrl || !/\.(jpg|jpeg|png|webp)(\?|$)/i.test(imgUrl)) continue;
+          if (/(\.svg|flag|coat_of_arms|logo|map|emblem|icon|locator|symbol)/i.test(imgUrl)) continue;
+          if (recentlyUsedVisualUrls.has(imgUrl) || inFlightVisualIds.has(imgUrl)) continue;
+          const w = thumb.width || 0;
+          const h = thumb.height || 0;
+          if (w < 640 || h < 380) continue;
+          // Aspect-ratio guard: avoid tall book-cover/portrait headshots on 16:9 widescreen!
+          if (!isVert && h > w * 1.12) continue;
+
+          const descText = `${p.title || ''} ${p.description || ''} ${decodeURIComponent(imgUrl.split('/').pop() || '').replace(/[_-]+/g, ' ')}`;
+          const ev = evaluateCandidatePrecision(descText, scene);
+          if (ev.score < 0) continue;
+          // Strong boost when the Wikipedia article title directly matches the searched concrete entity
+          const qLow = qTry.toLowerCase();
+          const titleLow = String(p.title || '').toLowerCase();
+          const directHit = titleLow.includes(qLow) || qLow.includes(titleLow) ? 16 : 0;
+          const totalScore = ev.score + directHit + (lang === 'id' && isId ? 4 : 0);
+          if (totalScore < 14) continue;
+          candidates.push({ url: imgUrl, score: totalScore, title: p.title || qTry, lang });
+        }
+        if (candidates.some(c => c.score >= 28)) break;
+      } catch {}
+    }
+    if (candidates.some(c => c.score >= 28)) break;
+  }
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0];
+    reserveVisualId(best.url);
+    return {
+      url: best.url,
+      type: 'image',
+      source: `Wikipedia ${best.lang.toUpperCase()} HD (${best.title})`,
+      sourceBadge: '📸 FOTO PRESISI',
+      isInternet: true,
+      internetTitle: best.title,
+      precisionScore: Math.min(96, 68 + Math.round(best.score)),
+    };
+  }
+  return null;
+}
+
+// Strict Wikimedia Commons HD Photo Search (Bilingual EN + ID Entities, Proper Aspect Ratio & Precision Gate!)
 async function searchStrictWikimediaPhoto(scene, width, height) {
-  const queries = buildStrictSceneQueries(scene);
+  const isVert = height > width;
+  const rawQueries = [
+    ...(Array.isArray(scene.wikiEntities) ? scene.wikiEntities : []),
+    ...buildStrictSceneQueries(scene),
+  ].map(q => String(q || '').trim()).filter(q => q.length >= 3);
+  const queries = Array.from(new Set(rawQueries)).slice(0, 4);
   if (queries.length === 0) return null;
   const candidates = [];
 
-  for (const qTry of queries.slice(0, 2)) {
+  for (const qTry of queries) {
     try {
-      const api = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:bitmap ' + qTry)}&gsrnamespace=6&gsrlimit=10&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=${Math.max(width, 1280)}&format=json&origin=*`;
-      const res = await proxyFetch(api, { timeoutMs: 7000 });
-      if (!res.ok) continue;
-      const data = await res.json();
-      for (const p of Object.values(data?.query?.pages || {})) {
+      const cleanQ = `${qTry} -engraving -painting -drawing -illustration -poster -map -logo`;
+      const api = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:bitmap ' + cleanQ)}&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=${Math.max(width, 1280)}&format=json&origin=*`;
+      const data = await fetchWikimediaApiJson(api, 7500);
+      if (!data?.query?.pages) continue;
+      for (const p of Object.values(data.query.pages)) {
         const title = p?.title || '';
         const info = p?.imageinfo?.[0];
         if (!info || !/^image\/(jpeg|png|webp)$/i.test(info.mime || '')) continue;
@@ -1722,7 +1996,8 @@ async function searchStrictWikimediaPhoto(scene, width, height) {
         if (!imgUrl || recentlyUsedVisualUrls.has(imgUrl) || inFlightVisualIds.has(imgUrl)) continue;
         const w = info.thumbwidth || info.width || 0;
         const h = info.thumbheight || info.height || 0;
-        if (w < 800 || h < 450) continue;
+        if (w < 720 || h < 420) continue;
+        if (!isVert && h > w * 1.15) continue;
         const ext = info.extmetadata || {};
         const descText = [
           title.replace(/^File:/i, '').replace(/[_-]+/g, ' '),
@@ -1731,10 +2006,10 @@ async function searchStrictWikimediaPhoto(scene, width, height) {
           ext.Categories?.value || '',
         ].join(' ').replace(/<[^>]+>/g, ' ');
         const ev = evaluateCandidatePrecision(descText, scene);
-        if (ev.score < 18 || (ev.matchedSubjects + ev.matchedPrimary) < 2) continue;
+        if (ev.score < 12 || (ev.matchedSubjects + ev.matchedPrimary) < 1) continue;
         candidates.push({ url: imgUrl, score: ev.score, title: title.replace(/^File:/i, '') });
       }
-      if (candidates.length >= 2) break;
+      if (candidates.some(c => c.score >= 24)) break;
     } catch {}
   }
 
@@ -1748,6 +2023,7 @@ async function searchStrictWikimediaPhoto(scene, width, height) {
       source: `Wikimedia HD Photo Presisi (Skor ${Math.round(best.score)})`,
       sourceBadge: '📸 FOTO PRESISI',
       isInternet: true,
+      internetTitle: best.title,
       precisionScore: Math.min(96, 65 + Math.round(best.score)),
     };
   }
@@ -1768,10 +2044,9 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
   for (const qTry of queryAttempts.slice(0, 3)) {
     try {
       const wikiVidApi = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:video ' + qTry)}&gsrnamespace=6&gsrlimit=14&prop=imageinfo&iiprop=url|mime|size|extmetadata&format=json&origin=*`;
-      const wRes = await proxyFetch(wikiVidApi, { timeoutMs: 8000 });
-      if (!wRes.ok) continue;
-      const wData = await wRes.json();
-      const pages = Object.values(wData?.query?.pages || {});
+      const wData = await fetchWikimediaApiJson(wikiVidApi, 8000);
+      if (!wData?.query?.pages) continue;
+      const pages = Object.values(wData.query.pages);
       for (const p of pages) {
         const title = p?.title || '';
         const info = p?.imageinfo?.[0];
@@ -1997,7 +2272,7 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
     if (internetVid) return { ...internetVid, warning: veoRes?.error || 'Veo fallback ke Video HD Internet Presisi' };
   }
 
-  // Untuk genre Animasi 3D, Dongeng Anak, atau mode AI-Only / Force AI: langsung buat AI Cinema 100% sesuai kalimat narasi!
+  // Untuk genre Animasi 3D, Dongeng Anak, atau mode AI-Only / Force AI: langsung buat AI Cinema / Foto Modern CC0 / Entity HD!
   const preferAnimationAi = scene.visualStyle === 'animation-3d' && mode !== 'broll-first' && mode !== 'veo';
   if (mode === 'ai-only' || preferAnimationAi) {
     const aiStillOnly = await generateNarrativeMatchedAiStill(scene, width, height, settings, aspectRatio);
@@ -2005,14 +2280,16 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
       if (preferAnimationAi) aiStillOnly.sourceBadge = '🎬 3D ANIMASI AI';
       return aiStillOnly;
     }
-    const ovPhoto = await searchStrictOpenversePhoto(scene);
-    if (ovPhoto) return ovPhoto;
+    const snapOnly = await searchStockSnapCc0Photo(scene, aspectRatio);
+    if (snapOnly) return snapOnly;
+    const wikiEntityOnly = await searchWikipediaEntityPhotos(scene, width, height);
+    if (wikiEntityOnly) return wikiEntityOnly;
     const strictPhoto = await searchStrictWikimediaPhoto(scene, width, height);
     if (strictPhoto) return strictPhoto;
-    if (mode === 'ai-only') {
-      const curatedOnly = await fetchVerifiedDocumentaryPhoto(scene, width, height);
-      if (curatedOnly) return curatedOnly;
-    }
+    const ovPhoto = await searchStrictOpenversePhoto(scene);
+    if (ovPhoto) return ovPhoto;
+    const curatedOnly = await fetchVerifiedDocumentaryPhoto(scene, width, height);
+    if (curatedOnly) return curatedOnly;
   }
 
   const searchTerms = buildStrictSceneQueries(scene).slice(0, 3);
@@ -2139,40 +2416,56 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
     }
   }
 
-  // PRIORITY 3: Free Internet HD Video Hunter (Wikimedia + NASA + Archive) — STRICT GATE + VISION JUDGE ON BOTH TRY 1 & RETRY!
-  const internetVid = await searchInternetVideoForScene(scene, aspectRatio, saveInternetToLocalBroll, strictPrecision);
-  if (internetVid) {
-    const verified1 = await acceptIfVisionPasses(internetVid);
-    if (verified1) return verified1;
+  // PRIORITY 3: Smart Routing — For Indonesia-local everyday/UMKM/comedy/food scenes (where free Wikimedia .webm has almost no authentic Indonesian footage),
+  // prioritize exact Bilingual Wikipedia/Wikimedia HD Entity Photos + AI Cinema so ZERO off-topic foreign clips leak in!
+  const isIdLocalScene = scene.marketCode === 'ID' && detectIndonesiaLocalContext(scene);
+  if (!isIdLocalScene) {
+    const internetVid = await searchInternetVideoForScene(scene, aspectRatio, saveInternetToLocalBroll, strictPrecision);
+    if (internetVid) {
+      const verified1 = await acceptIfVisionPasses(internetVid);
+      if (verified1) return verified1;
 
-    // Candidate 1 rejected as off-topic -> try 2nd query AND strictly verify it with Vision too!
-    const retryQueries = (scene.stockQueries || []).slice(1);
-    if (retryQueries.length > 0) {
-      const retryVid = await searchInternetVideoForScene(
-        { ...scene, stockQueries: retryQueries },
-        aspectRatio,
-        saveInternetToLocalBroll,
-        strictPrecision
-      );
-      const verified2 = await acceptIfVisionPasses(retryVid);
-      if (verified2) return verified2;
+      const retryQueries = (scene.stockQueries || []).slice(1);
+      if (retryQueries.length > 0) {
+        const retryVid = await searchInternetVideoForScene(
+          { ...scene, stockQueries: retryQueries },
+          aspectRatio,
+          saveInternetToLocalBroll,
+          strictPrecision
+        );
+        const verified2 = await acceptIfVisionPasses(retryVid);
+        if (verified2) return verified2;
+      }
     }
   }
 
-  // PRIORITY 4 (PRECISION-FIRST AUTO-UPGRADE): When no stock video passes strict topic+narration precision,
-  // generate a 100% Narrative-Matched AI Cinema frame (with smooth Ken Burns motion) instead of showing an off-topic clip!
+  // PRIORITY 4 (PRECISION-FIRST): AI Cinema -> StockSnap CC0 Modern Editorial HD -> Bilingual Wikipedia Exact Entity HD -> Strict Modern Wikimedia HD -> Curated Relevant-Only!
   const aiStill = await generateNarrativeMatchedAiStill(scene, width, height, settings, aspectRatio);
   if (aiStill) return aiStill;
 
-  // PRIORITY 5: Strict Real Photo Match (Openverse Multi-Topic HD -> Wikimedia HD Photo -> Relevant-Only Curated Photo)
-  const openversePhoto = await searchStrictOpenversePhoto(scene);
-  if (openversePhoto) return openversePhoto;
+  const snapPhoto = await searchStockSnapCc0Photo(scene, aspectRatio);
+  if (snapPhoto) return snapPhoto;
+
+  const wikiEntityPhoto = await searchWikipediaEntityPhotos(scene, width, height);
+  if (wikiEntityPhoto) return wikiEntityPhoto;
 
   const wikiPhoto = await searchStrictWikimediaPhoto(scene, width, height);
   if (wikiPhoto) return wikiPhoto;
 
+  const openversePhoto = await searchStrictOpenversePhoto(scene);
+  if (openversePhoto) return openversePhoto;
+
   const curated = await fetchVerifiedDocumentaryPhoto(scene, width, height);
   if (curated) return curated;
+
+  // Last fallback for ID-local if photo sources returned nothing: try strict video search
+  if (isIdLocalScene) {
+    const idVidFallback = await searchInternetVideoForScene(scene, aspectRatio, saveInternetToLocalBroll, true);
+    if (idVidFallback) {
+      const vOk = await acceptIfVisionPasses(idVidFallback);
+      if (vOk) return vOk;
+    }
+  }
 
   return { url: '', type: 'procedural', source: 'Fallback' };
 }
@@ -2653,7 +2946,7 @@ export async function extractVisualFramesForVision(mediaUrl, mediaType = 'video'
 export async function auditSingleSceneVisualWithDirector(scene, project, settings) {
   const apiKey = (settings?.aiApiKey || '').trim();
   if (!apiKey || settings?.aiProvider !== 'gemini') {
-    return { skipped: true, score: 7, passed: true, reason: 'Isi Gemini API Key untuk mengaktifkan Juri Koreksi AI Vision.' };
+    return { skipped: true, score: null, passed: true, reason: 'Isi Gemini API Key untuk mengaktifkan Juri Koreksi AI Vision.' };
   }
   if (!scene?.mediaUrl) {
     return {
@@ -2661,9 +2954,10 @@ export async function auditSingleSceneVisualWithDirector(scene, project, setting
       passed: false,
       whatIsVisible: 'Scene belum memiliki visual',
       reason: 'Scene masih kosong — perlu visual yang sesuai narasi.',
-      recommendedSource: scene?.visualStyle === 'animation-3d' ? 'ai-image' : 'video',
+      recommendedSource: 'ai-image',
       correctedVisualPrompt: scene?.visualPrompt || scene?.narration || project?.topic || '',
       correctedStockQueries: scene?.stockQueries || [scene?.stockKeyword || ''],
+      correctedWikiEntities: scene?.wikiEntities || [],
       correctedRequiredSubjects: scene?.requiredSubjects || [],
     };
   }
@@ -2678,6 +2972,7 @@ export async function auditSingleSceneVisualWithDirector(scene, project, setting
       recommendedSource: 'ai-image',
       correctedVisualPrompt: scene.visualPrompt || scene.narration || '',
       correctedStockQueries: scene.stockQueries || [scene.stockKeyword || ''],
+      correctedWikiEntities: scene.wikiEntities || [],
       correctedRequiredSubjects: scene.requiredSubjects || [],
     };
   }
@@ -2691,21 +2986,22 @@ export async function auditSingleSceneVisualWithDirector(scene, project, setting
 
 VIDEO TOPIC: "${topicFull}"
 AUTHENTIC VISUAL WORLD: "${visualWorld || (isId ? 'Authentic contemporary Indonesian / topic-accurate setting' : 'Topic-accurate real-world setting')}"
-FORBIDDEN OFF-TOPIC VISUALS: "${forbidden || 'Unrelated office laptops, random skyscrapers, logos, text slides, wrong country/subject'}"
+FORBIDDEN OFF-TOPIC VISUALS: "${forbidden || 'Unrelated office laptops, random skyscrapers, logos, flags, maps, politicians, text slides, wrong country/subject'}"
 SCENE NARRATION: "${scene.narration || ''}"
 CURRENT VISUAL PROMPT: "${scene.visualPrompt || ''}"
 
 AUDIT STRICTLY (0 to 10):
 - 9-10: Spot-on, unmistakably depicts this exact scene narration and topic.
 - 7-8: Clearly relevant, authentic, clean visual that fits the topic & narration naturally.
-- 4-6: Generic filler, wrong vibe, wrong setting (e.g. Western office/skyscraper when narration is about Indonesian UMKM, food, comedy, animals, or kids), or only vaguely related -> MUST FAIL (<7)!
-- 0-3: Completely off-topic, nonsensical, blurry, text/watermark, or breaks topic coherence -> MUST FAIL!
+- 4-6: Generic filler, wrong vibe, wrong setting (e.g. Western office/skyscraper when narration is about Indonesian UMKM, food, comedy, animals, history, or kids), or only vaguely related -> MUST FAIL (<7)!
+- 0-3: Completely off-topic, nonsensical, blurry, text/watermark, interview talking-head, map/flag/diagram, or breaks topic coherence -> MUST FAIL!
 
 IF score < 7, YOU MUST REWRITE A FAR BETTER, HYPER-SPECIFIC:
 - "correctedVisualPrompt" (vivid concrete ENGLISH scene description matching the exact narration & topic${isId ? ', featuring authentic Indonesian/Southeast Asian setting/people when relevant' : ''})
 - "correctedStockQueries" (2-3 ultra-concrete ENGLISH 2-3 word search queries)
+- "correctedWikiEntities" (2-3 exact concrete ${isId ? 'Indonesian AND English' : 'English'} Wikipedia/Wikimedia real-world object/place names that have real HD photos)
 - "correctedRequiredSubjects" (2-4 literal ENGLISH nouns that MUST appear)
-- "recommendedSource": choose "ai-image" if the narration describes a very specific action, Indonesian local setting, humor, fable, animation, or concept that free stock video rarely has; choose "video" ONLY if common real-world stock footage easily depicts it.
+- "recommendedSource": choose "ai-image" if specific Indonesian local setting/humor/animation/photo matches best; choose "video" ONLY if common real-world stock footage easily depicts it.
 
 Return strictly valid JSON:
 {
@@ -2715,6 +3011,7 @@ Return strictly valid JSON:
   "recommendedSource": "ai-image | video",
   "correctedVisualPrompt": "Detailed concrete ENGLISH prompt if score < 7, else empty string",
   "correctedStockQueries": ["query 1", "query 2"],
+  "correctedWikiEntities": ["exact entity 1", "exact entity 2"],
   "correctedRequiredSubjects": ["noun1", "noun2"]
 }`;
 
@@ -2742,6 +3039,7 @@ Return strictly valid JSON:
         },
       });
       if (res.ok) {
+        verifiedWorkingGeminiModel = model;
         const data = await res.json();
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
         const parsed = extractJsonFromText(text);
@@ -2754,6 +3052,7 @@ Return strictly valid JSON:
           recommendedSource: parsed?.recommendedSource === 'video' ? 'video' : 'ai-image',
           correctedVisualPrompt: String(parsed?.correctedVisualPrompt || '').trim(),
           correctedStockQueries: Array.isArray(parsed?.correctedStockQueries) ? parsed.correctedStockQueries.map(String).filter(Boolean).slice(0, 3) : [],
+          correctedWikiEntities: Array.isArray(parsed?.correctedWikiEntities) ? parsed.correctedWikiEntities.map(String).filter(Boolean).slice(0, 3) : [],
           correctedRequiredSubjects: Array.isArray(parsed?.correctedRequiredSubjects) ? parsed.correctedRequiredSubjects.map(s => String(s).toLowerCase().trim()).filter(Boolean).slice(0, 4) : [],
         };
       }
@@ -2761,7 +3060,162 @@ Return strictly valid JSON:
     } catch {}
   }
 
-  return { skipped: true, score: 7, passed: true, reason: 'Audit Vision dilewati sementara (API sibuk).' };
+  return { skipped: true, score: null, passed: true, reason: 'Audit Vision dilewati sementara (API sibuk / rate-limit).' };
+}
+
+// v6.2 PRO: 1-Call Batch Multi-Image Storyboard Audit!
+// Sends 1 crisp frame from ALL scenes in ONE SINGLE Gemini Vision request -> ZERO 429 rate-limits, 10x faster, and holistic storyboard coherence!
+async function auditScenesBatchWithDirector(sceneIndices, project, settings) {
+  const apiKey = (settings?.aiApiKey || '').trim();
+  if (!apiKey || settings?.aiProvider !== 'gemini' || !sceneIndices.length) return null;
+
+  const scenes = project?.scenes || [];
+  const extracted = [];
+  for (const idx of sceneIndices) {
+    const sc = scenes[idx];
+    if (!sc?.mediaUrl) {
+      extracted.push({ idx, sc, b64: null });
+      continue;
+    }
+    const frames = await extractVisualFramesForVision(sc.mediaUrl, sc.mediaType || 'video');
+    extracted.push({ idx, sc, b64: frames[0] || null });
+  }
+
+  const withImages = extracted.filter(x => !!x.b64);
+  if (withImages.length === 0) return null;
+
+  const isId = project?.marketCode === 'ID';
+  const topicFull = project?.topicBrief?.coreSubject ? `${project.topic} — ${project.topicBrief.coreSubject}` : (project?.topic || '');
+  const visualWorld = project?.topicBrief?.visualWorld || (isId ? 'Authentic contemporary Indonesian / topic-accurate setting' : 'Topic-accurate real-world setting');
+  const forbidden = (project?.topicBrief?.forbiddenVisuals || []).join(', ');
+
+  const sceneManifest = withImages.map((x, order) => (
+    `IMAGE #${order + 1} -> SceneIdx ${x.idx} (Scene ${x.idx + 1}):
+  Headline: "${x.sc.headline || ''}"
+  Narration: "${x.sc.narration || ''}"
+  Current Query: "${x.sc.stockKeyword || ''}"`
+  )).join('\n');
+
+  const prompt = `You are APEX Cognitive Visual Director auditing ${withImages.length} REAL storyboard frames from a YouTube video targeting ${isId ? 'Indonesia (Bahasa Indonesia)' : 'Global English'}.
+Images are attached in EXACT order: IMAGE #1 through IMAGE #${withImages.length}.
+
+VIDEO TOPIC: "${topicFull}"
+AUTHENTIC VISUAL WORLD: "${visualWorld}"
+FORBIDDEN OFF-TOPIC VISUALS: "${forbidden || 'Unrelated Western office laptops, random skyscrapers, flags, maps, politicians, logos, text slides, talking-head interviews'}"
+
+SCENES TO AUDIT:
+${sceneManifest}
+
+STRICT AUDIT RULES (0 to 10 per scene — judge as a real professional documentary editor):
+- 9-10: Spot-on, unmistakably depicts the exact subject/action of that scene narration & topic.
+- 7-8: Strong, clean, authentic documentary B-roll that clearly supports the video topic & sentence visually (does NOT need every literal word acted out, as long as the visual world, object, and mood genuinely fit!).
+- 4-6: Generic unrelated filler, wrong country/era (e.g. 18th-century European illustration or unrelated corporate skyscraper for Indonesian UMKM/food/comedy/kids), or distracting mismatch -> FAIL (<7)!
+- 0-3: Completely off-topic, map/flag/diagram/book-cover/logo, interview talking-head, blurry, or contradicts the narration -> FAIL!
+
+For EVERY scene with score < 7, provide concrete replacement search queries:
+- "correctedWikiEntities": 2-3 exact concrete ${isId ? 'Indonesian AND English' : 'English'} Wikipedia/Wikimedia real-world place/object/subject titles guaranteed to have clean real HD photos
+- "correctedStockQueries": 2-3 concrete 2-3 word ENGLISH search terms
+- "correctedRequiredSubjects": 2-4 concrete ENGLISH nouns
+- "correctedVisualPrompt": vivid concrete ENGLISH scene description${isId ? ' with authentic Indonesian/Southeast Asian setting when relevant' : ''}
+
+Return strictly valid JSON:
+{
+  "audits": [
+    {
+      "sceneIdx": 0,
+      "score": 0,
+      "whatIsVisible": "1 short Indonesian sentence describing literally what is visible in the image",
+      "reason": "1 short Indonesian sentence explaining why it matches or fails",
+      "recommendedSource": "ai-image | video",
+      "correctedWikiEntities": ["entity 1", "entity 2"],
+      "correctedStockQueries": ["query 1", "query 2"],
+      "correctedRequiredSubjects": ["noun1", "noun2"],
+      "correctedVisualPrompt": "concrete English visual description if score < 7, else empty"
+    }
+  ]
+}`;
+
+  const parts = [
+    ...withImages.map(x => ({ inlineData: { mimeType: 'image/jpeg', data: x.b64 } })),
+    { text: prompt },
+  ];
+
+  const liveExtra = Array.isArray(discoveredGeminiFlashModels) ? discoveredGeminiFlashModels : [];
+  const candidateModels = Array.from(new Set([...getInitialGeminiCandidates(settings), ...liveExtra]));
+
+  for (const model of candidateModels) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await proxyFetch(url, {
+        method: 'POST',
+        timeoutMs: 26000,
+        headers: { 'Content-Type': 'application/json' },
+        body: {
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature: 0.15, responseMimeType: 'application/json' },
+        },
+      });
+      if (res.ok) {
+        verifiedWorkingGeminiModel = model;
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parsed = extractJsonFromText(text);
+        if (Array.isArray(parsed?.audits)) {
+          const map = new Map();
+          for (const a of parsed.audits) {
+            const sIdx = Number(a.sceneIdx);
+            if (!Number.isFinite(sIdx)) continue;
+            const score = Math.max(0, Math.min(10, Number(a.score ?? 5)));
+            map.set(sIdx, {
+              score,
+              passed: score >= 7,
+              whatIsVisible: String(a.whatIsVisible || '').trim(),
+              reason: String(a.reason || '').trim(),
+              recommendedSource: a.recommendedSource === 'video' ? 'video' : 'ai-image',
+              correctedWikiEntities: Array.isArray(a.correctedWikiEntities) ? a.correctedWikiEntities.map(String).filter(Boolean).slice(0, 3) : [],
+              correctedStockQueries: Array.isArray(a.correctedStockQueries) ? a.correctedStockQueries.map(String).filter(Boolean).slice(0, 3) : [],
+              correctedRequiredSubjects: Array.isArray(a.correctedRequiredSubjects) ? a.correctedRequiredSubjects.map(s => String(s).toLowerCase().trim()).filter(Boolean).slice(0, 4) : [],
+              correctedVisualPrompt: String(a.correctedVisualPrompt || '').trim(),
+            });
+          }
+          // Add missing/unreadable scenes explicitly as failed so they get replaced
+          for (const ex of extracted) {
+            if (!map.has(ex.idx) && !ex.b64) {
+              map.set(ex.idx, {
+                score: ex.sc?.mediaUrl ? 4 : 0,
+                passed: false,
+                whatIsVisible: ex.sc?.mediaUrl ? 'Frame visual tidak dapat dibaca' : 'Scene masih kosong',
+                reason: 'Media kosong atau gagal dibaca — otomatis diganti ke visual presisi.',
+                recommendedSource: 'ai-image',
+                correctedWikiEntities: ex.sc?.wikiEntities || [],
+                correctedStockQueries: ex.sc?.stockQueries || [ex.sc?.stockKeyword || ''],
+                correctedRequiredSubjects: ex.sc?.requiredSubjects || [],
+                correctedVisualPrompt: ex.sc?.visualPrompt || ex.sc?.narration || '',
+              });
+            }
+          }
+          return map;
+        }
+      }
+      if (res.status !== 404) break;
+    } catch {}
+  }
+  return null;
+}
+
+function applyDirectorCorrectionToScene(scene, audit) {
+  if (scene.mediaUrl) reserveVisualId(scene.mediaUrl);
+  if (audit.correctedVisualPrompt) scene.visualPrompt = audit.correctedVisualPrompt;
+  if (audit.correctedWikiEntities?.length > 0) {
+    scene.wikiEntities = audit.correctedWikiEntities;
+  }
+  if (audit.correctedStockQueries?.length > 0) {
+    scene.stockQueries = audit.correctedStockQueries;
+    scene.stockKeyword = audit.correctedStockQueries[0];
+  }
+  if (audit.correctedRequiredSubjects?.length > 0) {
+    scene.requiredSubjects = audit.correctedRequiredSubjects;
+  }
 }
 
 export async function selfCorrectSceneVisual(scene, project, settings, options = {}) {
@@ -2774,8 +3228,8 @@ export async function selfCorrectSceneVisual(scene, project, settings, options =
   if (!scene.visualWorld && project?.topicBrief?.visualWorld) scene.visualWorld = project.topicBrief.visualWorld;
   if (!scene.forbiddenVisuals && project?.topicBrief?.forbiddenVisuals) scene.forbiddenVisuals = project.topicBrief.forbiddenVisuals;
 
-  // Step 1: Audit current visual
-  let audit = await auditSingleSceneVisualWithDirector(scene, project, settings);
+  // Step 1: Audit current visual (or reuse precomputed batch audit)
+  let audit = options.precomputedAudit || await auditSingleSceneVisualWithDirector(scene, project, settings);
   scene.directorScore = audit.score;
   scene.directorVisible = audit.whatIsVisible || '';
   scene.directorReason = audit.reason || '';
@@ -2784,22 +3238,13 @@ export async function selfCorrectSceneVisual(scene, project, settings, options =
     return { corrected: false, passed: true, score: audit.score, audit };
   }
 
-  // Step 2: Self-Correction Loop (rewrite prompt/queries -> blacklist bad URL -> replace -> re-verify!)
+  // Step 2: Self-Correction Loop (rewrite prompt/entities/queries -> blacklist bad URL -> replace -> re-verify!)
   let wasCorrected = false;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    if (scene.mediaUrl) reserveVisualId(scene.mediaUrl);
+    applyDirectorCorrectionToScene(scene, audit);
 
-    if (audit.correctedVisualPrompt) scene.visualPrompt = audit.correctedVisualPrompt;
-    if (audit.correctedStockQueries?.length > 0) {
-      scene.stockQueries = audit.correctedStockQueries;
-      scene.stockKeyword = audit.correctedStockQueries[0];
-    }
-    if (audit.correctedRequiredSubjects?.length > 0) {
-      scene.requiredSubjects = audit.correctedRequiredSubjects;
-    }
-
-    // Attempt 1 honors Director's recommendation ('ai-image' vs 'video'); Attempt 2 ALWAYS escalates to AI Cinema / Exact Photo!
-    const forceAiOnly = attempt >= 2 || audit.recommendedSource === 'ai-image' || scene.visualStyle === 'animation-3d';
+    // Use ai-only (which cleanly cascades: Gemini Image -> Pollinations -> Wikipedia EN/ID HD -> Wikimedia HD -> Curated Relevant-Only)
+    const forceAiOnly = attempt >= 2 || audit.recommendedSource === 'ai-image' || scene.visualStyle === 'animation-3d' || scene.marketCode === 'ID';
     const vis = await fetchSceneVisual(scene, settings, aspectRatio, {
       isLocalServer,
       marketCode: scene.marketCode,
@@ -2813,11 +3258,15 @@ export async function selfCorrectSceneVisual(scene, project, settings, options =
       scene.mediaUrl = vis.url;
       scene.mediaType = vis.type;
       scene.mediaSource = vis.source || 'AI Director Corrected';
-      scene.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI PRESISI');
+      scene.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '📸 FOTO PRESISI');
       scene.isInternetMedia = true;
       wasCorrected = true;
 
-      // Re-audit the replacement visual to verify it truly passed!
+      if (options.skipInlineReaudit) {
+        scene.directorCorrected = true;
+        return { corrected: true, passed: false, score: scene.directorScore, audit };
+      }
+
       const reAudit = await auditSingleSceneVisualWithDirector(scene, project, settings);
       audit = reAudit;
       scene.directorScore = reAudit.score;
@@ -2836,22 +3285,80 @@ export async function selfCorrectSceneVisual(scene, project, settings, options =
 export async function auditAndAutoCorrectAllScenes(project, settings, options = {}) {
   const scenes = project?.scenes || [];
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
-  const summary = { total: scenes.length, passedInitially: 0, corrected: 0, finalPassed: 0, avgScore: 0 };
+  const summary = { total: scenes.length, passedInitially: 0, corrected: 0, finalPassed: 0, avgScore: 0, skipped: false };
+  if (scenes.length === 0) return summary;
 
-  for (let i = 0; i < scenes.length; i++) {
-    const sc = scenes[i];
-    onProgress({ index: i, total: scenes.length, phase: 'auditing', scene: sc });
-    const res = await selfCorrectSceneVisual(sc, project, settings, {
-      isLocalServer: !!options.isLocalServer,
-      maxAttempts: options.maxAttempts || 2,
-    });
-    if (!res.corrected && res.passed) summary.passedInitially++;
-    if (res.corrected) summary.corrected++;
-    if (res.passed) summary.finalPassed++;
-    onProgress({ index: i, total: scenes.length, phase: res.corrected ? 'corrected' : 'checked', scene: sc, result: res });
+  // Ensure every scene carries project topic/world/forbidden context
+  for (const sc of scenes) {
+    if (!sc.topicContext) sc.topicContext = project?.topic || '';
+    if (!sc.marketCode) sc.marketCode = project?.marketCode || 'ID';
+    if (!sc.visualWorld && project?.topicBrief?.visualWorld) sc.visualWorld = project.topicBrief.visualWorld;
+    if (!sc.forbiddenVisuals && project?.topicBrief?.forbiddenVisuals) sc.forbiddenVisuals = project.topicBrief.forbiddenVisuals;
   }
 
-  const totalScore = scenes.reduce((acc, s) => acc + (Number(s.directorScore) || 7), 0);
-  summary.avgScore = scenes.length > 0 ? Number((totalScore / scenes.length).toFixed(1)) : 0;
+  // PHASE 1: Single-Call Holistic Storyboard Audit (ALL scenes in 1 API call — zero 429!)
+  onProgress({ index: 0, total: scenes.length, phase: 'auditing', scene: scenes[0] });
+  const allIndices = scenes.map((_, i) => i);
+  const batchMap = await auditScenesBatchWithDirector(allIndices, project, settings);
+
+  if (!batchMap) {
+    // API unavailable/rate-limited -> stay 100% honest, do NOT fake-pass as 7/10!
+    summary.skipped = true;
+    return summary;
+  }
+
+  const failedIndices = [];
+  for (let i = 0; i < scenes.length; i++) {
+    const sc = scenes[i];
+    const a = batchMap.get(i);
+    if (!a) continue;
+    sc.directorScore = a.score;
+    sc.directorVisible = a.whatIsVisible || '';
+    sc.directorReason = a.reason || '';
+    if (a.passed) {
+      summary.passedInitially++;
+      onProgress({ index: i, total: scenes.length, phase: 'checked', scene: sc, result: a });
+    } else {
+      failedIndices.push({ i, audit: a });
+    }
+  }
+
+  // PHASE 2: Auto-Replace ONLY the failing scenes (<7/10) using Director's targeted EN+ID queries!
+  const replacedIndices = [];
+  for (const { i, audit } of failedIndices) {
+    const sc = scenes[i];
+    onProgress({ index: i, total: scenes.length, phase: 'corrected', scene: sc });
+    const res = await selfCorrectSceneVisual(sc, project, settings, {
+      isLocalServer: !!options.isLocalServer,
+      maxAttempts: 1,
+      precomputedAudit: audit,
+      skipInlineReaudit: true,
+    });
+    if (res.corrected) {
+      summary.corrected++;
+      replacedIndices.push(i);
+    }
+  }
+
+  // PHASE 3: One single batch verification pass on the replaced scenes (still only 2 total API calls!)
+  if (replacedIndices.length > 0) {
+    const reMap = await auditScenesBatchWithDirector(replacedIndices, project, settings);
+    if (reMap) {
+      for (const idx of replacedIndices) {
+        const ra = reMap.get(idx);
+        if (ra) {
+          scenes[idx].directorScore = ra.score;
+          scenes[idx].directorVisible = ra.whatIsVisible || '';
+          scenes[idx].directorReason = ra.reason || '';
+          scenes[idx].directorCorrected = true;
+        }
+      }
+    }
+  }
+
+  const scoredScenes = scenes.filter(s => typeof s.directorScore === 'number');
+  summary.finalPassed = scoredScenes.filter(s => s.directorScore >= 7).length;
+  const totalScore = scoredScenes.reduce((acc, s) => acc + s.directorScore, 0);
+  summary.avgScore = scoredScenes.length > 0 ? Number((totalScore / scoredScenes.length).toFixed(1)) : 0;
   return summary;
 }

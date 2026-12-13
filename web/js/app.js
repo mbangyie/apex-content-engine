@@ -41,6 +41,7 @@ import {
   UPLOAD_STAGES,
   addUploadReadyBundleToQueue,
   computeNextGoldenPrimeSlot,
+  setRemoteOccupiedSlots,
   loadScheduleQueue,
   saveScheduleQueue,
   loadUploadHistory,
@@ -171,7 +172,7 @@ const videoEngine = new VideoStudioEngine($('videoCanvas'));
 function loadSettings() {
   const defaults = {
     aiProvider: 'gemini',
-    aiModel: 'gemini-3.5-flash-lite',
+    aiModel: 'gemini-3.1-flash-lite',
     aiApiKey: '',
     ttsProvider: 'multilang',
     localVoice: '',
@@ -189,9 +190,9 @@ function loadSettings() {
     const merged = raw ? { ...defaults, ...JSON.parse(raw) } : defaults;
     if (merged.aiProvider === 'gemini') {
       const cleanMod = String(merged.aiModel || '').trim().replace(/\s+/g, '-');
-      // Pulihkan otomatis ke gemini-3.5-flash-lite jika sebelumnya tergeser ke 2.5/2.0 atau kosong
-      if (!cleanMod || cleanMod === 'gemini-2.0-flash' || cleanMod === 'gemini-2.5-flash') {
-        merged.aiModel = 'gemini-3.5-flash-lite';
+      // Auto-upgrade model lama/404 (3.5/3.0/2.5/2.0) ke model aktif gemini-3.1-flash-lite!
+      if (!cleanMod || /^gemini-(3\.5|3\.0|2\.5|2\.0)-/i.test(cleanMod)) {
+        merged.aiModel = 'gemini-3.1-flash-lite';
       } else {
         merged.aiModel = cleanMod;
       }
@@ -846,6 +847,7 @@ async function refreshYouTubeStatus() {
           $('channelHandleInput').value = cleanHandle;
         }
       }
+      syncRemoteYouTubeScheduledSlots();
     } else {
       state.youtube = { connected: false, configured: !!savedClientId, channelTitle: '', clientId: savedClientId, redirectUri: cloudRedirect, cloud: true };
       badge.className = 'badge badge-cyan';
@@ -879,6 +881,7 @@ async function refreshYouTubeStatus() {
           $('channelHandleInput').value = cleanHandle;
         }
       }
+      syncRemoteYouTubeScheduledSlots();
     } else {
       badge.className = 'badge badge-cyan';
       badge.textContent = '⚪ Belum Terhubung';
@@ -1309,8 +1312,13 @@ async function runFullRobot(autoRenderAndUpload = true) {
           setRobotStage('st-visual', 'running', `🧠 Audit ${index + 1}/${tot}`);
         },
       });
-      setRobotStage('st-visual', 'done', `✅ Presisi ${auditSum.avgScore}/10 (${auditSum.corrected} dikoreksi)`);
-      toast(`🧠 AI Visual Director: ${auditSum.finalPassed}/${auditSum.total} scene pas topik (rata-rata ${auditSum.avgScore}/10 • ${auditSum.corrected} scene meleset dikoreksi otomatis)!`);
+      if (auditSum.skipped) {
+        setRobotStage('st-visual', 'done', 'Visual Siap (Audit dilewati)');
+        toast('⚠️ AI Director dilewati sementara (API sibuk) — visual presisi sudah terpasang, klik "🧠 Audit & Koreksi" di Tab 2 jika perlu.');
+      } else {
+        setRobotStage('st-visual', 'done', `✅ Presisi ${auditSum.avgScore}/10 (${auditSum.corrected} dikoreksi)`);
+        toast(`🧠 AI Visual Director: ${auditSum.finalPassed}/${auditSum.total} scene pas topik (rata-rata ${auditSum.avgScore}/10 • ${auditSum.corrected} scene meleset dikoreksi otomatis)!`);
+      }
     } else {
       const inetCount = scenes.filter(s => s.isInternetMedia).length;
       const vidCount = scenes.filter(s => s.mediaType === 'video').length;
@@ -1338,6 +1346,9 @@ async function runFullRobot(autoRenderAndUpload = true) {
     const modesToRun = outMode === 'both' ? ['full', 'shorts'] : (outMode === 'shorts' ? ['shorts'] : ['full']);
     switchTab('studio');
 
+    let uploadOkCount = 0;
+    let uploadFailCount = 0;
+    let lastUploadErr = '';
     for (let mIdx = 0; mIdx < modesToRun.length; mIdx++) {
       const m = modesToRun[mIdx];
       setRobotStage('st-render', 'running', `Render ${m === 'shorts' ? 'Shorts 9:16' : 'Long 16:9'}...`);
@@ -1347,16 +1358,31 @@ async function runFullRobot(autoRenderAndUpload = true) {
       if (entry && state.youtube.connected) {
         setRobotStage('st-upload', 'running', `Upload ${m === 'shorts' ? 'Shorts' : 'Long'}...`);
         showBanner(`🤖 5/5 • Auto-Upload ke YouTube (Waktu Emas)...`, `${entry.dateStr} • ${entry.timeWib}`, 92);
-        await uploadQueueItemToYouTube(entry.id);
+        const upRes = await uploadQueueItemToYouTube(entry.id);
+        if (upRes?.ok) {
+          uploadOkCount++;
+        } else {
+          uploadFailCount++;
+          lastUploadErr = upRes?.error || 'Upload gagal';
+        }
       }
     }
 
     setRobotStage('st-render', 'done', 'Render 100%');
-    setRobotStage('st-upload', state.youtube.connected ? 'done' : '', state.youtube.connected ? 'Terjadwal di YouTube ✅' : 'Siap di Antrean');
     hideBanner();
-    toast(state.youtube.connected
-      ? '🎉 ROBOT SELESAI 100%! Video + Thumbnail sudah terupload & terjadwal otomatis di Waktu Emas YouTube!'
-      : '✅ ROBOT SELESAI RENDER! Hubungkan YouTube di Tab 3 untuk Auto-Upload otomatis.');
+    if (!state.youtube.connected) {
+      setRobotStage('st-upload', '', 'Siap di Antrean');
+      toast('✅ ROBOT SELESAI RENDER! Hubungkan YouTube di Tab 3 untuk Auto-Upload otomatis.');
+    } else if (uploadOkCount > 0 && uploadFailCount === 0) {
+      setRobotStage('st-upload', 'done', 'Terjadwal di YouTube ✅');
+      toast('🎉 ROBOT SELESAI 100%! Video + Thumbnail sudah terupload & terjadwal otomatis di Waktu Emas YouTube!');
+    } else if (uploadOkCount > 0 && uploadFailCount > 0) {
+      setRobotStage('st-upload', '', `${uploadOkCount} Sukses, ${uploadFailCount} Gagal`);
+      toast(`⚠️ ${uploadOkCount} video terupload, ${uploadFailCount} gagal (${lastUploadErr}). Cek Tab 3!`);
+    } else {
+      setRobotStage('st-upload', '', '❌ Upload Gagal (Cek Tab 3)');
+      toast(`❌ Video selesai dirender, tetapi Auto-Upload GAGAL: ${lastUploadErr}`);
+    }
   } catch (err) {
     hideBanner();
     toast(`Robot error: ${err.message}`);
@@ -1524,28 +1550,141 @@ function uploadBlobWithXhrProgress(uploadUrl, blob, mimeType, onProgress) {
   });
 }
 
+const inFlightUploadIds = new Set();
+let lastRemoteSlotSyncAt = 0;
+
+async function syncRemoteYouTubeScheduledSlots(force = false) {
+  if (!state.youtube.connected) return;
+  if (!force && Date.now() - lastRemoteSlotSyncAt < 300000) return;
+  lastRemoteSlotSyncAt = Date.now();
+  try {
+    if (state.runtimeMode === 'local') {
+      const res = await fetchWithTimeout('/api/youtube/scheduled-slots', { cache: 'no-store' }, 6000);
+      if (res.ok) {
+        const d = await res.json();
+        if (Array.isArray(d.slots)) setRemoteOccupiedSlots(d.slots);
+      }
+    } else {
+      const tok = loadCloudYtToken();
+      if (!tok?.accessToken) return;
+      const chRes = await fetchWithTimeout(
+        'https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true',
+        { headers: { Authorization: `Bearer ${tok.accessToken}` } },
+        6000
+      );
+      if (!chRes.ok) return;
+      const chData = await chRes.json();
+      const uploadsId = chData?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+      if (!uploadsId) return;
+      const plRes = await fetchWithTimeout(
+        `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(uploadsId)}&maxResults=12`,
+        { headers: { Authorization: `Bearer ${tok.accessToken}` } },
+        6000
+      );
+      if (!plRes.ok) return;
+      const plData = await plRes.json();
+      const ids = (plData?.items || []).map(x => x?.contentDetails?.videoId).filter(Boolean);
+      if (ids.length === 0) return;
+      const vRes = await fetchWithTimeout(
+        `https://www.googleapis.com/youtube/v3/videos?part=status&id=${encodeURIComponent(ids.join(','))}`,
+        { headers: { Authorization: `Bearer ${tok.accessToken}` } },
+        6000
+      );
+      if (!vRes.ok) return;
+      const vData = await vRes.json();
+      const futureSlots = (vData?.items || [])
+        .map(v => v?.status?.publishAt)
+        .filter(iso => iso && new Date(iso).getTime() > Date.now());
+      setRemoteOccupiedSlots(futureSlots);
+    }
+  } catch {}
+}
+
+function formatYouTubeUploadError(rawMessage, httpStatus = 0) {
+  let msg = String(rawMessage || '').trim();
+  let parsedCode = httpStatus;
+  let reason = '';
+  try {
+    const j = JSON.parse(msg);
+    if (j?.error) {
+      parsedCode = j.error.code || parsedCode;
+      reason = j.error.errors?.[0]?.reason || j.error.status || '';
+      msg = j.error.message || msg;
+    }
+  } catch {}
+  const low = `${msg} ${reason}`.toLowerCase();
+  if (parsedCode === 429 || /quota|uploadlimitexceeded|videouploads|resource_exhausted|too many requests/.test(low)) {
+    return {
+      fatalForDaemon: true,
+      code: 429,
+      message: 'Kuota upload harian YouTube API habis (reset jam 15:00 WIB besok). Auto-Upload Worker dijeda otomatis agar tidak membakar kuota.',
+    };
+  }
+  if (parsedCode === 401 || /unauthenticated|invalid credentials|expired|kedaluwarsa|habis/.test(low)) {
+    return {
+      fatalForDaemon: true,
+      code: 401,
+      message: 'Sesi login YouTube HP habis (60 menit). Klik "🔄 Perbarui Login YouTube" di Tab 3 lalu klik Upload ulang.',
+    };
+  }
+  if (parsedCode === 403 || /forbidden|insufficient|signuprequired|youtubeSignupRequired/.test(low)) {
+    return {
+      fatalForDaemon: true,
+      code: 403,
+      message: `Izin YouTube ditolak (403): pastikan akun Google punya Channel YouTube aktif & domain ${window.location.origin}/ sudah didaftarkan di Google Cloud Console.`,
+    };
+  }
+  if (parsedCode === 400 && /publishat|schedule|invalid/.test(low)) {
+    return {
+      fatalForDaemon: false,
+      code: 400,
+      message: `Jadwal/Metadata ditolak YouTube (400): ${msg.slice(0, 140)}`,
+    };
+  }
+  return {
+    fatalForDaemon: false,
+    code: parsedCode || 500,
+    message: msg.slice(0, 200) || `Upload YouTube gagal (HTTP ${parsedCode || '?'})`,
+  };
+}
+
+function pauseAutoUploadDaemon(reasonToast = '') {
+  if (state.autoUploadDaemonTimer) {
+    clearInterval(state.autoUploadDaemonTimer);
+    state.autoUploadDaemonTimer = null;
+  }
+  if ($('chkAutoUploadDaemon')) $('chkAutoUploadDaemon').checked = false;
+  if (reasonToast) toast(reasonToast);
+}
+
 async function uploadQueueItemToYouTube(itemId) {
+  if (inFlightUploadIds.has(itemId)) return { ok: false, error: 'Upload video ini sedang berlangsung.' };
   const items = loadScheduleQueue();
   const item = items.find(x => x.id === itemId);
-  if (!item || !item.folder || !item.videoFilename) return;
+  if (!item || !item.folder || !item.videoFilename) return { ok: false, error: 'Data antrean video tidak valid.' };
   if (!state.youtube.connected) {
     sessionStorage.setItem(PENDING_UPLOAD_KEY, itemId);
     toast('Hubungkan Channel YouTube dulu di Tab 3 — setelah login, upload otomatis lanjut!');
     switchTab('upload');
-    return;
+    return { ok: false, error: 'Channel YouTube belum terhubung.' };
   }
 
+  inFlightUploadIds.add(itemId);
   item.stage = 'uploading';
+  item.lastError = '';
   saveScheduleQueue(items);
   renderScheduleQueue();
 
   try {
+    // Sync real scheduled slots on YouTube so PC & HP never double-book the exact same Golden Time!
+    await syncRemoteYouTubeScheduledSlots();
+
     let publishIso = item.publishAtIso;
-    // v5.5: Always lock the EARLIEST free Golden Time of the target market at the moment of upload
-    // (DST-aware local clock), unless the user picked a manual slot that is still valid.
+    // v6.2: Always lock the EARLIEST free Golden Time of the target market at the moment of upload
+    // (DST-aware local clock, avoiding collisions with queue + uploadHistory + live YouTube channel slots!)
     const manualStillValid = item.manualSlot && publishIso && new Date(publishIso).getTime() >= Date.now() + 20 * 60 * 1000;
     if (!manualStillValid) {
-      const fresh = computeNextGoldenPrimeSlot(item.market || 'US', items, 1, item.id);
+      const fresh = computeNextGoldenPrimeSlot(item.market || 'ID', items, 1, item.id);
       publishIso = fresh.publishAtIso;
       item.publishAtIso = publishIso;
       item.dateStr = fresh.dateStr;
@@ -1560,7 +1699,9 @@ async function uploadQueueItemToYouTube(itemId) {
       if (!tok?.accessToken) {
         sessionStorage.setItem(PENDING_UPLOAD_KEY, itemId);
         await refreshYouTubeStatus();
-        throw new Error('Sesi login YouTube HP habis (60 menit). Klik "Hubungkan YouTube dari HP" di Tab 3 — setelah login, upload otomatis lanjut!');
+        const err401 = new Error('Sesi login YouTube HP habis (60 menit). Klik "Hubungkan YouTube dari HP" di Tab 3 — setelah login, upload otomatis lanjut!');
+        err401.httpStatus = 401;
+        throw err401;
       }
       let mediaPack = state.cloudBlobs.get(item.id);
       if (!mediaPack?.videoBlob) {
@@ -1568,7 +1709,7 @@ async function uploadQueueItemToYouTube(itemId) {
         if (mediaPack?.videoBlob) state.cloudBlobs.set(item.id, mediaPack);
       }
       if (!mediaPack?.videoBlob) {
-        throw new Error('File video tidak ditemukan di IndexedDB HP. Silakan klik Render ulang lalu Upload.');
+        throw new Error('File video tidak ditemukan di memori/IndexedDB HP. Silakan klik Render ulang lalu langsung Upload.');
       }
 
       const uploadLang = item.language || (item.market === 'ID' ? 'id' : 'en');
@@ -1587,35 +1728,13 @@ async function uploadQueueItemToYouTube(itemId) {
         selfDeclaredMadeForKids: isItemKids,
       };
 
-      // Step 1: Initialize Resumable Upload Session (Direct CORS first -> Netlify Function fallback)
+      // Step 1 (v6.2 ZERO DOUBLE-QUOTA FIX):
+      // Initiate Resumable Session via /api/youtube/cloud-upload FIRST (EXACTLY 1 video_insert API call!).
+      // Server-side Cloudflare Pages Function always reads Google's `Location` header cleanly without browser CORS exposure loss!
       let uploadUrl = '';
+      let bridgeUnavailable = false;
       try {
-        const directInit = await fetch(
-          'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${tok.accessToken}`,
-              'Content-Type': 'application/json; charset=UTF-8',
-              'X-Upload-Content-Type': mediaPack.mimeType || 'video/webm',
-              'X-Upload-Content-Length': String(mediaPack.videoBlob.size),
-            },
-            body: JSON.stringify({ snippet, status: statusObj }),
-          }
-        );
-        if (directInit.ok) {
-          uploadUrl = directInit.headers.get('location') || directInit.headers.get('Location') || '';
-        } else if (directInit.status === 401) {
-          clearCloudYtToken();
-          await refreshYouTubeStatus();
-          throw new Error('Token YouTube kedaluwarsa. Klik "Hubungkan YouTube dari HP" di Tab 3.');
-        }
-      } catch (e) {
-        if (String(e.message || '').includes('kedaluwarsa')) throw e;
-      }
-
-      if (!uploadUrl) {
-        const fnRes = await fetch('/api/youtube/cloud-upload', {
+        const fnRes = await fetchWithTimeout('/api/youtube/cloud-upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1631,12 +1750,55 @@ async function uploadQueueItemToYouTube(itemId) {
             mimeType: mediaPack.mimeType || 'video/webm',
             fileSize: mediaPack.videoBlob.size,
           }),
-        });
-        const fnData = await fnRes.json();
-        if (!fnRes.ok || !fnData.uploadUrl) {
-          throw new Error(fnData.error || `Gagal memulai upload YouTube (${fnRes.status})`);
+        }, 18000);
+        if (fnRes.status === 404 || fnRes.status === 405) {
+          bridgeUnavailable = true;
+        } else {
+          const fnData = await fnRes.json().catch(() => ({}));
+          if (!fnRes.ok || !fnData.uploadUrl) {
+            if (fnRes.status === 401) {
+              clearCloudYtToken();
+              await refreshYouTubeStatus();
+            }
+            const err = new Error(fnData.error || `Gagal memulai upload YouTube (${fnRes.status})`);
+            err.httpStatus = fnRes.status;
+            throw err;
+          }
+          uploadUrl = fnData.uploadUrl;
         }
-        uploadUrl = fnData.uploadUrl;
+      } catch (e) {
+        if (e.httpStatus || /429|401|403|400|kuota|quota/i.test(String(e.message || ''))) throw e;
+        bridgeUnavailable = true;
+      }
+
+      // Only try direct browser init if /api/youtube/cloud-upload endpoint itself is unreachable (offline/static preview)
+      if (!uploadUrl && bridgeUnavailable) {
+        const directInit = await fetch(
+          'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tok.accessToken}`,
+              'Content-Type': 'application/json; charset=UTF-8',
+              'X-Upload-Content-Type': mediaPack.mimeType || 'video/webm',
+              'X-Upload-Content-Length': String(mediaPack.videoBlob.size),
+            },
+            body: JSON.stringify({ snippet, status: statusObj }),
+          }
+        );
+        if (!directInit.ok) {
+          if (directInit.status === 401) {
+            clearCloudYtToken();
+            await refreshYouTubeStatus();
+          }
+          const err = new Error(await directInit.text());
+          err.httpStatus = directInit.status;
+          throw err;
+        }
+        uploadUrl = directInit.headers.get('location') || directInit.headers.get('Location') || '';
+        if (!uploadUrl) {
+          throw new Error('Browser tidak bisa membaca header Location YouTube. Pastikan API Cloudflare Pages /api/youtube/cloud-upload aktif.');
+        }
       }
 
       // Step 2: Upload binary video via XHR with Live Progress Bar + Mobile WakeLock!
@@ -1677,55 +1839,29 @@ async function uploadQueueItemToYouTube(itemId) {
         try { if (uploadWakeLock) await uploadWakeLock.release(); } catch {}
       }
 
-      // Step 3 & 4 IN PARALLEL (Thumbnail JPEG ringan + Pinned Comment bersamaan dengan timeout 10 dtk!)
+      // Step 3: Upload Thumbnail JPEG (graceful, never fails video upload)
       updateLiveUploadUI(item.id, {
         pct: 99,
-        label: '🖼️ Memasang Thumbnail & Pinned Comment...',
+        label: '🖼️ Memasang Thumbnail...',
         robotStageLabel: 'Pasang Thumbnail...',
       });
-      const postTasks = [];
       if (mediaPack.thumbBlob) {
         const thumbMime = mediaPack.thumbBlob.type || 'image/jpeg';
-        postTasks.push(
-          fetchWithTimeout(
-            `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(putJson.id)}&uploadType=media`,
-            {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${tok.accessToken}`,
-                'Content-Type': thumbMime,
-              },
-              body: mediaPack.thumbBlob,
+        await fetchWithTimeout(
+          `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(putJson.id)}&uploadType=media`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tok.accessToken}`,
+              'Content-Type': thumbMime,
             },
-            12000
-          ).catch(() => {})
-        );
+            body: mediaPack.thumbBlob,
+          },
+          12000
+        ).catch(() => {});
       }
-      if (item.pinnedComment && !isItemKids) {
-        postTasks.push(
-          fetchWithTimeout(
-            'https://www.googleapis.com/youtube/v3/commentThreads?part=snippet',
-            {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${tok.accessToken}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                snippet: {
-                  videoId: putJson.id,
-                  topLevelComment: { snippet: { textOriginal: item.pinnedComment } },
-                },
-              }),
-            },
-            10000
-          ).catch(() => {})
-        );
-      }
-      if (postTasks.length > 0) await Promise.allSettled(postTasks);
       updateLiveUploadUI(item.id, null);
 
-      // Bersihkan blob dari RAM & IndexedDB setelah upload berhasil
       state.cloudBlobs.delete(item.id);
       await deleteQueueMediaFromIdb(item.id);
 
@@ -1755,13 +1891,18 @@ async function uploadQueueItemToYouTube(itemId) {
           cleanupAfterUpload: isAutoCleanupEnabled(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        const err = new Error(data.error || `Upload failed (${res.status})`);
+        err.httpStatus = res.status;
+        throw err;
+      }
       uploadData = data;
     }
 
-    const autoClean = isAutoCleanupEnabled();
-    // Simpan jejak ringan ke Riwayat Sukses Upload (link YouTube Studio & Watch tetap aman tersimpan!)
+    const isMobileOrCloud = state.runtimeMode !== 'local' || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '');
+    const autoClean = isMobileOrCloud || isAutoCleanupEnabled();
+    // Simpan jejak slot jadwal & link ke Riwayat ringan (agar Waktu Emas video berikutnya tidak bentrok!)
     addUploadHistoryRecord(item, uploadData, autoClean || !!uploadData.cleanedLocalFiles);
 
     // Selalu bersihkan blob dari RAM & IndexedDB setelah sukses upload
@@ -1769,11 +1910,10 @@ async function uploadQueueItemToYouTube(itemId) {
     await deleteQueueMediaFromIdb(item.id);
 
     if (autoClean) {
-      // Hapus item selesai dari antrean aktif agar daftar tetap bersih profesional
+      // Hapus item selesai dari antrean aktif agar daftar tetap 100% bersih (terutama di HP!)
       const remaining = items.filter(x => x.id !== item.id);
       saveScheduleQueue(remaining);
 
-      // Jika video yang baru diupload sedang tampil di preview Render Output, bersihkan & bebaskan memorinya
       if (state.lastRenderedBundle?.id === item.id) {
         const previewEl = $('renderedVideoPreview');
         if (previewEl?.src?.startsWith('blob:')) {
@@ -1789,27 +1929,38 @@ async function uploadQueueItemToYouTube(itemId) {
       item.youtubeVideoId = uploadData.videoId;
       item.youtubeStudioUrl = uploadData.studioUrl;
       item.ytConfirmedPublishAt = uploadData.ytConfirmedPublishAt || null;
+      item.lastError = '';
       saveScheduleQueue(items);
     }
 
     renderScheduleQueue();
     renderUploadHistory();
+    renderVideoSummary();
     if (uploadData.ytConfirmedPublishAt) {
       const freedMb = uploadData.freedBytes ? ` (${(uploadData.freedBytes / 1048576).toFixed(1)} MB dibersihkan)` : '';
       toast(autoClean
-        ? `✅ Sukses Terjadwal di YouTube (${item.dateStr} ${item.timeWib}) & file video otomatis dibersihkan!${freedMb}`
+        ? `✅ Sukses Terjadwal di YouTube (${item.dateStr} ${item.timeWib}) & otomatis dibersihkan dari layar!${freedMb}`
         : `✅ YouTube MENGKONFIRMASI jadwal tayang: ${item.dateStr} ${item.timeWib}`);
     } else {
       toast(autoClean
-        ? `✅ Video terupload & file otomatis dibersihkan! Cek jadwal di Riwayat Sukses Upload.`
+        ? `✅ Video terupload & otomatis dibersihkan dari layar!`
         : `⚠️ Video terupload (${item.dateStr} ${item.timeWib}), cek jadwal di YouTube Studio.`);
     }
+    return { ok: true, videoId: uploadData.videoId, ytConfirmedPublishAt: uploadData.ytConfirmedPublishAt || null };
   } catch (err) {
     updateLiveUploadUI(item.id, null);
-    item.stage = 'ready_to_upload';
+    const parsedErr = formatYouTubeUploadError(err.message, err.httpStatus || 0);
+    item.stage = 'upload_failed';
+    item.lastError = parsedErr.message;
     saveScheduleQueue(items);
     renderScheduleQueue();
-    toast(`Upload YouTube gagal: ${err.message}`);
+    if (parsedErr.fatalForDaemon) {
+      pauseAutoUploadDaemon();
+    }
+    toast(`❌ Upload YouTube gagal: ${parsedErr.message}`);
+    return { ok: false, error: parsedErr.message, code: parsedErr.code };
+  } finally {
+    inFlightUploadIds.delete(itemId);
   }
 }
 
@@ -1817,15 +1968,33 @@ let batchUploadInFlight = false;
 async function runBatchAutoUploadQueue(silentIfEmpty = false) {
   if (batchUploadInFlight) return;
   if (!state.youtube.connected) { if (!silentIfEmpty) toast('Hubungkan YouTube dulu di atas.'); return; }
-  const ready = loadScheduleQueue().filter(i =>
+  // Background worker ONLY picks 'ready_to_upload' (NEVER retries 'upload_failed' endlessly to protect daily YouTube quota!)
+  const candidates = loadScheduleQueue().filter(i =>
     i.stage === 'ready_to_upload'
     && i.videoFilename
     && i.folder
   );
-  if (ready.length === 0) { if (!silentIfEmpty) toast('Semua video sudah terupload.'); return; }
+  const ready = [];
+  for (const c of candidates) {
+    if (state.runtimeMode === 'local') {
+      ready.push(c);
+    } else if (state.cloudBlobs.has(c.id)) {
+      ready.push(c);
+    } else {
+      const idbPack = await loadQueueMediaFromIdb(c.id);
+      if (idbPack?.videoBlob) {
+        state.cloudBlobs.set(c.id, idbPack);
+        ready.push(c);
+      }
+    }
+  }
+  if (ready.length === 0) { if (!silentIfEmpty) toast('Tidak ada video baru yang siap diupload.'); return; }
   batchUploadInFlight = true;
   try {
-    for (const item of ready) await uploadQueueItemToYouTube(item.id);
+    for (const item of ready) {
+      const res = await uploadQueueItemToYouTube(item.id);
+      if (!res?.ok && (res?.code === 429 || res?.code === 401 || res?.code === 403)) break;
+    }
   } finally {
     batchUploadInFlight = false;
   }
@@ -1884,7 +2053,17 @@ function renderUploadHistory() {
   const wrap = $('uploadHistoryList');
   const countEl = $('uploadHistoryCountText');
   if (!wrap) return;
+  const histCard = wrap.closest('.card');
+  const isMobileOrCloud = state.runtimeMode !== 'local' || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '');
   const list = loadUploadHistory();
+
+  // v6.2 HP CLEAN VIEW: Di HP/Cloud, video yang sudah sukses terupload TIDAK ditampilkan lagi agar layar bersih!
+  if (isMobileOrCloud) {
+    if (histCard) histCard.classList.add('hidden');
+    return;
+  }
+  if (histCard) histCard.classList.remove('hidden');
+
   if (countEl) countEl.textContent = `${list.length} video berhasil tayang/terjadwal (arsip ringan)`;
   if (list.length === 0) {
     wrap.innerHTML = '<div class="empty-state-sm">Belum ada riwayat upload. Video yang sukses diupload akan otomatis dipindah ke sini dan file mentahnya dibersihkan.</div>';
@@ -2109,19 +2288,29 @@ function renderCompactScenes() {
 }
 
 function renderScheduleQueue() {
-  const items = loadScheduleQueue();
-  $('scheduleCountText').textContent = `${items.length} video di antrean auto-upload`;
+  const isMobileOrCloud = state.runtimeMode !== 'local' || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '');
+  let items = loadScheduleQueue();
+  if (isMobileOrCloud) {
+    // Di HP/Cloud: otomatis sembunyikan/bersihkan semua video yang sudah sukses terupload
+    const filtered = items.filter(i => !(i.stage === 'scheduled_on_youtube' || i.stage === 'published' || !!i.youtubeVideoId));
+    if (filtered.length !== items.length) {
+      saveScheduleQueue(filtered);
+      items = filtered;
+    }
+  }
+  $('scheduleCountText').textContent = `${items.length} video menunggu upload`;
   const wrap = $('scheduleQueueList');
   if (items.length === 0) {
-    wrap.innerHTML = '<div class="empty-state-sm">Belum ada video di antrean. Jalankan Robot Autopilot di Tab 1 untuk otomatis mengisi antrean ini!</div>';
+    wrap.innerHTML = '<div class="empty-state-sm">Antrean bersih! Jalankan Robot Autopilot di Tab 1 untuk memproduksi video baru (video yang sukses diupload otomatis hilang dari layar).</div>';
     return;
   }
 
   wrap.innerHTML = items.map(item => {
     const up = activeUploadProgress.get(item.id);
     const isUp = item.stage === 'uploading' || !!up;
+    const isFailed = item.stage === 'upload_failed';
     return `
-    <div class="schedule-row">
+    <div class="schedule-row" style="${isFailed ? 'border-color:rgba(239,68,68,0.45);' : ''}">
       <strong>📅 ${item.dateStr}</strong>
       <span class="badge badge-cyan">${item.timeWib}</span>
       <div>
@@ -2133,6 +2322,7 @@ function renderScheduleQueue() {
             <div class="upload-live-track"><div class="upload-live-fill" id="upBar_${item.id}" style="width:${up?.pct || 4}%;"></div></div>
           </div>
         ` : ''}
+        ${isFailed && item.lastError ? `<div class="hint-text" style="color:#fca5a5;margin-top:4px;">❌ ${item.lastError}</div>` : ''}
         ${item.ytConfirmedPublishAt ? `<div class="hint-text" style="color:#34d399;">⏰ Dikonfirmasi YouTube: ${new Date(item.ytConfirmedPublishAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' })} WIB</div>` : ''}
         ${item.youtubeStudioUrl ? `<a class="badge badge-green" href="${item.youtubeStudioUrl}" target="_blank" style="text-decoration:none;margin-top:4px;">🔗 Buka di YouTube Studio</a>` : ''}
       </div>
@@ -2140,7 +2330,7 @@ function renderScheduleQueue() {
         ${UPLOAD_STAGES.map(st => `<option value="${st.id}" ${st.id === item.stage ? 'selected' : ''}>${st.label}</option>`).join('')}
       </select>
       <div class="btn-row">
-        ${item.videoFilename && !item.youtubeVideoId ? `<button class="btn btn-primary btn-sm btn-yt-up" data-id="${item.id}" ${isUp ? 'disabled' : ''}>${isUp ? '⏳ Mengupload...' : '🚀 Upload'}</button>` : ''}
+        ${item.videoFilename && !item.youtubeVideoId ? `<button class="btn btn-primary btn-sm btn-yt-up" data-id="${item.id}" ${isUp ? 'disabled' : ''}>${isUp ? '⏳ Mengupload...' : (isFailed ? '🔄 Upload Ulang' : '🚀 Upload')}</button>` : ''}
         <button class="btn btn-danger btn-sm btn-del-sc" data-id="${item.id}">🗑️</button>
       </div>
     </div>
@@ -2265,7 +2455,7 @@ function bindAllEvents() {
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPwaPrompt = e; });
   $('btnInstallPwa').addEventListener('click', async () => {
     if (deferredPwaPrompt) { deferredPwaPrompt.prompt(); deferredPwaPrompt = null; }
-    else toast('📲 Di HP: buka link Netlify → menu Chrome/Safari → pilih "Add to Home Screen"!');
+    else toast('📲 Di HP: buka https://apex-content-engine.pages.dev → menu Chrome/Safari → pilih "Add to Home Screen"!');
   });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
@@ -2749,7 +2939,7 @@ function bindAllEvents() {
       }
       localStorage.setItem(CLOUD_YT_CLIENT_KEY, clientId);
       const redirectUri = `${window.location.origin}/`;
-      const scope = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl';
+      const scope = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
       const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=token&scope=${encodeURIComponent(scope)}&include_granted_scopes=true&prompt=select_account`;
       window.location.href = authUrl;
       return;
@@ -2802,7 +2992,7 @@ function bindAllEvents() {
   // Settings & Backup
   $('btnSaveSettings').addEventListener('click', () => {
     state.settings.aiProvider = $('cfgAiProvider').value;
-    state.settings.aiModel = ($('cfgAiModel').value.trim().replace(/\s+/g, '-')) || 'gemini-3.5-flash-lite';
+    state.settings.aiModel = ($('cfgAiModel').value.trim().replace(/\s+/g, '-')) || 'gemini-3.1-flash-lite';
     $('cfgAiModel').value = state.settings.aiModel;
     state.settings.aiApiKey = $('cfgAiApiKey').value.trim();
     state.settings.ttsProvider = $('ttsProviderSelect').value;
