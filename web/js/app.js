@@ -16,6 +16,8 @@ import {
   analyzeCompetitorVideo,
   generateFullContentBlueprint,
   fetchSceneVisual,
+  selfCorrectSceneVisual,
+  auditAndAutoCorrectAllScenes,
   batchAnalyzeBrollVision,
   translateProjectToLanguage,
 } from './ai-engine.js';
@@ -671,6 +673,10 @@ function injectAlgorithmTelemetryCard() {
       state.project.competitorBrief = {
         competitorTitle: res.competitorTitle || res.meta?.title || '',
         channelName: res.channelName || res.meta?.authorName || '',
+        coreSubject: res.coreSubject || '',
+        keyFacts: Array.isArray(res.keyFacts) ? res.keyFacts : [],
+        visualWorld: res.visualWorld || '',
+        forbiddenVisuals: Array.isArray(res.forbiddenVisuals) ? res.forbiddenVisuals : [],
         detectedFormula: res.detectedFormula || '',
         recommendedAngle: res.recommendedAngle || '',
       };
@@ -685,8 +691,14 @@ function injectAlgorithmTelemetryCard() {
         $('personaSelect').value = res.suggestedPersonaId;
         state.project.personaId = res.suggestedPersonaId;
       }
-      $('algoTipsBox').innerHTML = `✅ <strong>Hasil Bedah "${(res.competitorTitle || '').slice(0, 52)}":</strong><br/>• <strong>Formula:</strong> ${res.detectedFormula}<br/>• <strong>Strategi Kalahkan:</strong> ${res.recommendedAngle}<br/>• <em>Brief kloning sudah terkunci ke Otak Robot — tinggal klik "⚡ JALANKAN ROBOT AUTOPILOT" atau "📝 Buat & Review Dulu"!</em>`;
-      toast('🕵️ Video kompetitor berhasil dibedah & brief kloning siap dijalankan!');
+      const sourceReadTag = res.hasTranscript
+        ? '📄 Transkrip + Deskripsi YouTube terbaca penuh'
+        : (res.hasDescription ? '📝 Deskripsi + Tag YouTube terbaca' : '🔎 Judul & Metadata YouTube');
+      const factsHtml = (res.keyFacts || []).length > 0
+        ? `<br/>• <strong>Poin Inti Terkunci:</strong> ${res.keyFacts.slice(0, 4).join(' • ')}`
+        : '';
+      $('algoTipsBox').innerHTML = `✅ <strong>X-Ray Kompetitor (${sourceReadTag}):</strong><br/>• <strong>Isi Asli Video:</strong> ${res.coreSubject || res.competitorTitle}${factsHtml}<br/>• <strong>Formula:</strong> ${res.detectedFormula}<br/>• <strong>Strategi Kalahkan:</strong> ${res.recommendedAngle}<br/>• <em>Brief X-Ray sudah dikunci ke Otak Robot — topik tidak akan melenceng! Klik "⚡ JALANKAN ROBOT" atau "📝 Buat & Review Dulu".</em>`;
+      toast('🕵️ X-Ray kompetitor selesai! Isi & topik asli sudah terkunci 100% ke Otak Robot.');
     } catch (err) {
       toast(`Gagal bedah kompetitor: ${err.message}`);
     } finally {
@@ -962,6 +974,7 @@ function renderQuickIdeas(items) {
 
   $('quickIdeasGrid').querySelectorAll('.trend-chip').forEach(btn => {
     btn.addEventListener('click', () => {
+      state.project.competitorBrief = null;
       state.project.topic = btn.dataset.topic;
       state.project.nicheId = btn.dataset.niche;
       state.project.name = btn.dataset.topic.slice(0, 44);
@@ -1092,11 +1105,11 @@ async function runFullRobot(autoRenderAndUpload = true) {
     resetRobotStages();
 
     let liveNewsContext = [];
-    const usedHistory = new Set(loadUsedTopics());
-    // CRITICAL ANTI-REPETITION: If topic box is empty OR still holds a topic already generated before, auto-pick a BRAND NEW viral/breaking topic!
-    if (!state.project.topic || usedHistory.has(state.project.topic.trim().toLowerCase())) {
+    // CRITICAL v6.1 FIX: Hormati 100% topik yang diketik user atau hasil Bedah & Kloning!
+    // Robot HANYA memilih topik tren otomatis jika kotak Topik Konten benar-benar KOSONG.
+    if (!state.project.topic) {
       setRobotStage('st-script', 'running', 'Scan Berita & Tren...');
-      showBanner('🤖 1/5 • Robot Memindai Breaking News & Tren YouTube Hari Ini...', 'Mengambil berita aktual + tren pencarian US/Global', 8);
+      showBanner('🤖 1/5 • Robot Memindai Breaking News & Tren YouTube Hari Ini...', 'Mengambil berita aktual + tren pencarian', 8);
       const picked = await pickLiveViralTopicForNiche();
       state.project.topic = picked.topic;
       liveNewsContext = picked.newsContext || [];
@@ -1107,13 +1120,25 @@ async function runFullRobot(autoRenderAndUpload = true) {
         ? `📰 Breaking News dipilih otomatis: "${state.project.topic}"`
         : `🔥 Tren YouTube baru dipilih: "${state.project.topic}"`);
     } else {
-      // User typed a custom topic — fetch live breaking news facts for that exact topic!
-      setRobotStage('st-script', 'running', 'Riset Berita Aktual...');
-      showBanner('🤖 1/5 • Meriset Fakta Berita Terbaru untuk Topikmu...', state.project.topic, 10);
-      try {
-        const trendData = await fetchOverseasTrends(state.project.topic, state.project.marketCode);
-        liveNewsContext = (trendData.breakingNews || []).slice(0, 6);
-      } catch {}
+      // Jangan pernah menyuntikkan berita acak ke hasil Bedah Kompetitor, Komedi, Animasi 3D, atau Dongeng Anak (agar topik tidak melenceng!)
+      const newsFriendlyNiches = new Set(['ai-wealth-tech', 'personal-finance', 'business-case-study', 'viral-trending-all', 'longevity-health']);
+      const allowNews = !state.project.competitorBrief && newsFriendlyNiches.has(state.project.nicheId);
+      if (allowNews) {
+        setRobotStage('st-script', 'running', 'Riset Fakta Topik...');
+        showBanner('🤖 1/5 • Mencari Fakta Relevan untuk Topikmu...', state.project.topic, 10);
+        try {
+          const trendData = await fetchOverseasTrends(state.project.topic, state.project.marketCode);
+          const topicWords = Array.from(new Set(
+            state.project.topic.toLowerCase().match(/[a-z0-9]{4,}/g) || []
+          )).filter(w => !['yang', 'untuk', 'dengan', 'dalam', 'dari', 'pada', 'akan', 'bisa', 'cara', 'kenapa', 'fakta', 'rahasia', 'ternyata', 'that', 'with', 'from', 'about', 'this', 'what', 'when'].includes(w));
+          liveNewsContext = (trendData.breakingNews || [])
+            .filter(n => {
+              const t = `${n.title || ''} ${n.summary || ''}`.toLowerCase();
+              return topicWords.some(w => t.includes(w));
+            })
+            .slice(0, 4);
+        } catch {}
+      }
     }
     recordUsedTopic(state.project.topic);
     if (liveNewsContext.length > 0) {
@@ -1155,6 +1180,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
     state.project.source = blueprint.source;
     state.project.algorithmAudit = blueprint.algorithmAudit || null;
     if (blueprint.warning) toast(`⚠️ ${blueprint.warning}`);
+    state.project.topicBrief = blueprint.topicBrief || null;
     state.project.strategy = blueprint.strategy;
     state.project.scenes = blueprint.scenes;
     state.project.seo = { ...state.project.seo, ...blueprint.seo };
@@ -1268,9 +1294,28 @@ async function runFullRobot(autoRenderAndUpload = true) {
     });
 
     await Promise.all([voiceJob, visualJob]);
-    const inetCount = scenes.filter(s => s.isInternetMedia).length;
-    const vidCount = scenes.filter(s => s.mediaType === 'video').length;
-    toast(`🌐 ${inetCount}/${total} scene segar diambil langsung dari Internet (${vidCount} video HD bergerak) — bebas pengulangan!`);
+
+    // STAGE 3.5 (v6.1 COGNITIVE DIRECTOR): Audit SEMUA scene aktual vs Topik & Narasi + Koreksi Otomatis scene yang meleset!
+    const runAutoCorrection = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim() && state.settings.aiProvider === 'gemini');
+    if (runAutoCorrection) {
+      setRobotStage('st-visual', 'running', '🧠 Koreksi AI Director...');
+      const auditSum = await auditAndAutoCorrectAllScenes(state.project, state.settings, {
+        isLocalServer,
+        maxAttempts: 2,
+        onProgress: ({ index, total: tot, phase }) => {
+          const pct = 72 + Math.round(((index + 1) / Math.max(1, tot)) * 10);
+          const label = phase === 'corrected' ? `Diperbaiki otomatis` : `Memeriksa kesesuaian`;
+          showBanner(`🧠 3.5/5 • AI Visual Director ${label} Scene ${index + 1}/${tot}...`, 'Memastikan 100% scene pas dengan topik & narasi', pct);
+          setRobotStage('st-visual', 'running', `🧠 Audit ${index + 1}/${tot}`);
+        },
+      });
+      setRobotStage('st-visual', 'done', `✅ Presisi ${auditSum.avgScore}/10 (${auditSum.corrected} dikoreksi)`);
+      toast(`🧠 AI Visual Director: ${auditSum.finalPassed}/${auditSum.total} scene pas topik (rata-rata ${auditSum.avgScore}/10 • ${auditSum.corrected} scene meleset dikoreksi otomatis)!`);
+    } else {
+      const inetCount = scenes.filter(s => s.isInternetMedia).length;
+      const vidCount = scenes.filter(s => s.mediaType === 'video').length;
+      toast(`🌐 ${inetCount}/${total} scene segar diambil langsung dari Internet (${vidCount} video HD bergerak)!`);
+    }
 
     // STAGE 4: YPP Monetization Shield Auto-Sanitize + Chapters + Thumbnail
     sanitizeProjectForMonetization(state.project);
@@ -1960,21 +2005,32 @@ function renderCompactScenes() {
       const imgTag = s.mediaBadge || '🎨 AI CINEMA';
       thumb = `<img src="${s.mediaUrl}" alt="Scene ${idx + 1}" /><span class="media-type-tag">${imgTag}</span>`;
     }
-    const visionHint = visionInfo?.sceneSummary
-      ? `<div style="font-size:10.5px;color:#67e8f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${visionInfo.sceneSummary.replace(/"/g, '&quot;')}">👁️ ${visionInfo.sceneSummary}</div>`
+    const hasDirScore = typeof s.directorScore === 'number';
+    const dirBadge = hasDirScore
+      ? (s.directorScore >= 7
+        ? `<span class="badge badge-green" title="${(s.directorReason || '').replace(/"/g, '&quot;')}">✅ Pas ${s.directorScore}/10</span>`
+        : `<span class="badge badge-gold" style="background:rgba(239,68,68,0.18);color:#fca5a5;border-color:rgba(239,68,68,0.45);" title="${(s.directorReason || '').replace(/"/g, '&quot;')}">⚠️ Meleset ${s.directorScore}/10</span>`)
+      : '';
+    const diagText = s.directorReason || s.directorVisible || visionInfo?.sceneSummary || '';
+    const visionHint = diagText
+      ? `<div style="font-size:10.5px;color:${hasDirScore && s.directorScore < 7 ? '#fca5a5' : '#67e8f9'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${diagText.replace(/"/g, '&quot;')}">🧠 ${diagText}</div>`
       : '';
     return `
-      <div class="compact-scene-card">
+      <div class="compact-scene-card" style="${hasDirScore && s.directorScore < 7 ? 'border-color:rgba(239,68,68,0.45);' : ''}">
         <div class="scene-thumb-box">${thumb}</div>
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:12px;">
           <strong>Scene ${idx + 1}</strong>
-          <span class="badge badge-green">${s.audioDuration ? s.audioDuration + 's' : s.duration + 's'}</span>
+          <div style="display:flex;gap:4px;align-items:center;">
+            ${dirBadge}
+            <span class="badge badge-cyan">${s.audioDuration ? s.audioDuration + 's' : s.duration + 's'}</span>
+          </div>
         </div>
         <div style="font-size:11.5px;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${s.narration}</div>
         ${visionHint}
-        <div class="btn-row">
-          <button class="btn btn-secondary btn-sm btn-reroll-vis" data-idx="${idx}" title="Cari ulang video/visual presisi baru">🔄 Ganti</button>
+        <div class="btn-row" style="flex-wrap:wrap;">
+          <button class="btn btn-gold btn-sm btn-director-fix-vis" data-idx="${idx}" title="AI Director audit frame scene ini & koreksi otomatis jika meleset">🧠 Koreksi</button>
           <button class="btn btn-ghost btn-sm btn-force-ai-vis" data-idx="${idx}" title="Buat langsung visual AI Cinema 100% sesuai kalimat scene ini">🎨 AI Pas</button>
+          <button class="btn btn-secondary btn-sm btn-reroll-vis" data-idx="${idx}" title="Cari ulang visual baru">🔄</button>
           <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
             📁
             <input type="file" accept="video/mp4,video/webm,image/*" class="hidden input-one-media" data-idx="${idx}" />
@@ -2015,6 +2071,30 @@ function renderCompactScenes() {
 
   container.querySelectorAll('.btn-reroll-vis').forEach(btn => btn.addEventListener('click', () => runOneSceneVisual(btn, false)));
   container.querySelectorAll('.btn-force-ai-vis').forEach(btn => btn.addEventListener('click', () => runOneSceneVisual(btn, true)));
+  container.querySelectorAll('.btn-director-fix-vis').forEach(btn => btn.addEventListener('click', async () => {
+    const idx = Number(btn.dataset.idx);
+    if (!state.settings.aiApiKey?.trim()) {
+      toast('Isi Gemini API Key di ⚙️ Pengaturan Robot agar AI Visual Director bisa mengoreksi scene.');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = '⏳ Audit...';
+    try {
+      const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
+      const sc = state.project.scenes[idx];
+      const res = await selfCorrectSceneVisual(sc, state.project, state.settings, { isLocalServer, maxAttempts: 2 });
+      renderAllViews();
+      videoEngine.loadProject(state.project, state.videoMode);
+      toast(res.corrected
+        ? `🧠 Scene ${idx + 1} dikoreksi otomatis! Skor baru: ${res.score}/10 (${sc.directorReason || 'sudah pas'})`
+        : `✅ Scene ${idx + 1} dinilai ${res.score}/10 — ${sc.directorReason || 'sudah sesuai narasi'}`);
+    } catch (err) {
+      toast(`Koreksi scene gagal: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🧠 Koreksi';
+    }
+  }));
 
   container.querySelectorAll('.input-one-media').forEach(el => el.addEventListener('change', e => {
     const file = e.target.files?.[0];
@@ -2198,6 +2278,7 @@ function bindAllEvents() {
   $('btnRobotAutoTrend').addEventListener('click', async () => {
     const mLbl = $('marketSelect').value === 'ID' ? 'Indonesia' : $('marketSelect').value;
     toast(`🔍 Robot memindai Breaking News & Tren YouTube ${mLbl}...`);
+    state.project.competitorBrief = null;
     const picked = await pickLiveViralTopicForNiche();
     const topic = picked?.topic || '';
     state.project.topic = topic;
@@ -2231,6 +2312,7 @@ function bindAllEvents() {
   if ($('btnQuickMarketUS')) $('btnQuickMarketUS').addEventListener('click', () => applyQuickMarket('US'));
 
   $('projectTitleInput').addEventListener('input', e => { state.project.name = e.target.value; $('sidebarProjectName').textContent = e.target.value; });
+  $('topicInput').addEventListener('input', () => { state.project.competitorBrief = null; });
   $('nicheSelect').addEventListener('change', e => {
     state.project.nicheId = e.target.value;
     const nObj = HIGH_RPM_NICHES.find(n => n.id === e.target.value);
@@ -2537,6 +2619,43 @@ function bindAllEvents() {
   $('btnOpenBrollFolderSettings').addEventListener('click', openBrollDir);
   if ($('btnAnalyzeBrollVision')) $('btnAnalyzeBrollVision').addEventListener('click', runBrollVisionAnalyzer);
   if ($('btnAnalyzeBrollVisionSettings')) $('btnAnalyzeBrollVisionSettings').addEventListener('click', runBrollVisionAnalyzer);
+
+  if ($('btnAuditAutoCorrectScenes')) {
+    $('btnAuditAutoCorrectScenes').addEventListener('click', async () => {
+      if (!state.settings.aiApiKey?.trim() || state.settings.aiProvider !== 'gemini') {
+        toast('Masukkan Gemini API Key di ⚙️ Pengaturan Robot agar AI Visual Director bisa mengaudit & mengoreksi semua scene.');
+        return;
+      }
+      const btn = $('btnAuditAutoCorrectScenes');
+      btn.disabled = true;
+      btn.textContent = '⏳ Mengaudit Scene...';
+      try {
+        const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
+        const auditSum = await auditAndAutoCorrectAllScenes(state.project, state.settings, {
+          isLocalServer,
+          maxAttempts: 2,
+          onProgress: ({ index, total, phase }) => {
+            const pct = Math.round(((index + 1) / Math.max(1, total)) * 100);
+            showBanner(
+              `🧠 AI Visual Director ${phase === 'corrected' ? 'Mengoreksi' : 'Mengaudit'} Scene ${index + 1}/${total}...`,
+              'Menilai frame asli vs Topik & Narasi (0–10) lalu mengganti scene meleset otomatis',
+              pct
+            );
+          },
+        });
+        hideBanner();
+        renderAllViews();
+        videoEngine.loadProject(state.project, state.videoMode);
+        toast(`🧠 Audit & Koreksi Selesai: ${auditSum.finalPassed}/${auditSum.total} scene pas (rata-rata ${auditSum.avgScore}/10 • ${auditSum.corrected} scene meleset diperbaiki otomatis)!`);
+      } catch (err) {
+        hideBanner();
+        toast(`Audit Director gagal: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🧠 Audit & Koreksi Semua Scene';
+      }
+    });
+  }
 
   $('btnFetchAllVisuals').addEventListener('click', async () => {
     let done = 0;

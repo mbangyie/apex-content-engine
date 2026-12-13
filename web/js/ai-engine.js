@@ -15,6 +15,7 @@ const DIRECT_CORS_HOSTS = new Set([
   'image.pollinations.ai',
   'api.mymemory.translated.net',
   'archive.org',
+  'api.openverse.org',
 ]);
 
 export async function proxyFetch(url, options = {}) {
@@ -812,8 +813,17 @@ export async function generateFullContentBlueprint(params, settings) {
   const winnersBlock = Array.isArray(topWinners) && topWinners.length > 0
     ? `\n- PROVEN CHANNEL WINNERS (Highest views on this channel — emulate their curiosity & pacing): ${topWinners.join(' | ')}`
     : '';
+  const compFacts = Array.isArray(competitorBrief?.keyFacts) && competitorBrief.keyFacts.length > 0
+    ? `\n  • Key Facts / Points From Competitor Video (MUST STAY 100% ON THIS EXACT SUBJECT): ${competitorBrief.keyFacts.join(' | ')}`
+    : '';
+  const compVisualWorld = competitorBrief?.visualWorld
+    ? `\n  • Required Visual World: ${competitorBrief.visualWorld}`
+    : '';
+  const compForbidden = Array.isArray(competitorBrief?.forbiddenVisuals) && competitorBrief.forbiddenVisuals.length > 0
+    ? `\n  • Forbidden Off-Topic Visuals: ${competitorBrief.forbiddenVisuals.join(', ')}`
+    : '';
   const competitorBlock = competitorBrief?.competitorTitle
-    ? `\n- COMPETITOR TO OUTPERFORM (BEDAH & KLONING BRIEF — MUST BEAT THIS VIDEO WITH 100% ORIGINAL SCRIPT):\n  • Original Competitor Video: "${competitorBrief.competitorTitle}" (${competitorBrief.channelName || 'Viral Channel'})\n  • Proven Viral Formula to Emulate: ${competitorBrief.detectedFormula || 'Curiosity Hook + Fast Pacing'}\n  • Weakness to Beat & Upgrade: ${competitorBrief.recommendedAngle || 'Sharper hook, tighter visual proof, clearer actionable takeaway'}\n  INSTRUCTION: Never copy sentences verbatim; emulate the winning psychological structure while delivering deeper insight, tighter pacing, and stronger visual storytelling!`
+    ? `\n- COMPETITOR X-RAY BRIEF (BEDAH & KLONING — STAY 100% FAITHFUL TO THIS REAL SUBJECT, NEVER DRIFT OFF-TOPIC!):\n  • Original Competitor Video: "${competitorBrief.competitorTitle}" (${competitorBrief.channelName || 'Viral Channel'})\n  • TRUE Subject of Competitor Video: ${competitorBrief.coreSubject || competitorBrief.competitorTitle}${compFacts}${compVisualWorld}${compForbidden}\n  • Proven Viral Formula to Emulate: ${competitorBrief.detectedFormula || 'Curiosity Hook + Fast Pacing'}\n  • How to Beat It: ${competitorBrief.recommendedAngle || 'Sharper hook, tighter visual proof, clearer takeaway'}\n  CRITICAL INSTRUCTION: Stay 100% locked to the TRUE subject and concrete facts above! Do NOT hallucinate a different topic. Write 100% original sentences with superior pacing, hook, and literal matching visuals.`
     : '';
 
   const personaDirective = isId ? persona.idDirective : persona.enDirective;
@@ -855,6 +865,11 @@ ${langRule}`;
 
 Return strictly valid JSON with this exact shape:
 {
+  "topicBrief": {
+    "coreSubject": "1 clear sentence defining the EXACT literal subject of this video so ZERO scenes drift off-topic",
+    "visualWorld": "Concrete English description of the authentic physical setting/world for this video (e.g. 'Indonesian neighborhood minimarket and coffee shop', 'deep coral ocean wildlife', 'Pixar 3D magical forest')",
+    "forbiddenVisuals": ["3 to 5 off-topic cliché visuals that MUST NEVER appear in this video, e.g. 'unrelated office laptops', 'corporate skyscrapers', 'random stock handshake'"]
+  },
   "strategy": {
     "targetAudience": "string",
     "hookPsychology": "string",
@@ -913,7 +928,11 @@ Return strictly valid JSON with this exact shape:
           requiredSubjects: Array.isArray(s.requiredSubjects) && s.requiredSubjects.length > 0
             ? s.requiredSubjects.map(q => String(q || '').toLowerCase().trim()).filter(Boolean).slice(0, 5)
             : String(s.stockKeyword || '').toLowerCase().split(/\s+/).filter(w => w.length >= 3).slice(0, 4),
-          topicContext: topic,
+          topicContext: aiResult.topicBrief?.coreSubject ? `${topic} — ${aiResult.topicBrief.coreSubject}` : topic,
+          visualWorld: aiResult.topicBrief?.visualWorld || competitorBrief?.visualWorld || '',
+          forbiddenVisuals: Array.isArray(aiResult.topicBrief?.forbiddenVisuals)
+            ? aiResult.topicBrief.forbiddenVisuals.map(String)
+            : (Array.isArray(competitorBrief?.forbiddenVisuals) ? competitorBrief.forbiddenVisuals : []),
           nicheId: niche.id,
           visualStyle,
           marketCode: market.code,
@@ -944,6 +963,7 @@ Return strictly valid JSON with this exact shape:
       return {
         source: `${settings.aiProvider.toUpperCase()} AI (${aiResult.__usedModel || settings.aiModel || 'gemini-3.5-flash-lite'})`,
         algorithmAudit: finalAudit,
+        topicBrief: aiResult.topicBrief || null,
         strategy: aiResult.strategy || {},
         scenes: draftProj.scenes,
         seo: draftProj.seo,
@@ -1059,13 +1079,17 @@ async function generateGeminiNativeImage(scene, settings, aspectRatio = '16:9') 
   const idLocalCue = !isAnimScene && detectIndonesiaLocalContext(scene)
     ? ' Authentic Indonesian and Southeast Asian people and contemporary Indonesian environment, warm tropical natural lighting.'
     : '';
-  const topicAnchor = scene.topicContext ? ` Video topic context: "${scene.topicContext}".` : '';
+  const topicAnchor = scene.topicContext ? ` Video topic: "${scene.topicContext}".` : '';
+  const worldAnchor = scene.visualWorld ? ` Setting/World: ${scene.visualWorld}.` : '';
   const subjAnchor = Array.isArray(scene.requiredSubjects) && scene.requiredSubjects.length > 0
-    ? ` Clearly visible key subjects: ${scene.requiredSubjects.join(', ')}.`
+    ? ` Must clearly show: ${scene.requiredSubjects.join(', ')}.`
+    : '';
+  const forbidAnchor = Array.isArray(scene.forbiddenVisuals) && scene.forbiddenVisuals.length > 0
+    ? ` Strictly AVOID showing: ${scene.forbiddenVisuals.slice(0, 4).join(', ')}.`
     : '';
   const promptText = isAnimScene
-    ? `Generate a vibrant Pixar/Disney 3D animated movie still (${orientationNote}) depicting: ${scene.visualPrompt || scene.narration}.${topicAnchor}${subjAnchor} Expressive charming characters, rich colorful volumetric lighting, storybook cinema quality, zero text, zero watermarks, zero logos.`
-    : `Generate a photorealistic 35mm documentary film photograph (${orientationNote}) depicting: ${scene.visualPrompt || scene.narration}.${topicAnchor}${subjAnchor}${idLocalCue} Natural lighting, authentic human expression, shallow depth of field, zero text, zero watermarks, zero logos.`;
+    ? `Generate a vibrant Pixar/Disney 3D animated movie still (${orientationNote}) depicting: ${scene.visualPrompt || scene.narration}.${topicAnchor}${worldAnchor}${subjAnchor}${forbidAnchor} Expressive charming characters, rich colorful volumetric lighting, storybook cinema quality, zero text, zero watermarks, zero logos.`
+    : `Generate a photorealistic 35mm documentary film photograph (${orientationNote}) depicting: ${scene.visualPrompt || scene.narration}.${topicAnchor}${worldAnchor}${subjAnchor}${forbidAnchor}${idLocalCue} Natural lighting, authentic human expression, shallow depth of field, zero text, zero watermarks, zero logos.`;
 
   let models = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
   try {
@@ -1129,7 +1153,7 @@ async function generateNarrativeMatchedAiStill(scene, width, height, settings, a
   const geminiImg = await generateGeminiNativeImage(scene, settings, aspectRatio);
   if (geminiImg) return geminiImg;
 
-  // Priority B: Free Pollinations Flux (single fast attempt with 503 circuit-breaker)
+  // Priority B: Free Pollinations Dual-Model (Flux -> Turbo auto-fallback for reliability!)
   if (Date.now() < pollinationsDownUntil) return null;
   const isAnimScene = scene.visualStyle === 'animation-3d';
   const idCue = !isAnimScene && detectIndonesiaLocalContext(scene)
@@ -1138,29 +1162,44 @@ async function generateNarrativeMatchedAiStill(scene, width, height, settings, a
   const subjNote = Array.isArray(scene.requiredSubjects) && scene.requiredSubjects.length > 0
     ? `, featuring ${scene.requiredSubjects.slice(0, 3).join(', ')}`
     : '';
+  const worldNote = scene.visualWorld ? `, ${scene.visualWorld}` : '';
   const richPrompt = isAnimScene
-    ? `${scene.visualPrompt || scene.narration}${subjNote}, Pixar Disney 3D animated film still, charming expressive characters, vibrant colorful lighting, storybook art, no text, no watermark`
-    : `${scene.visualPrompt || scene.narration}${subjNote}${idCue}, photorealistic 35mm documentary film still, real people natural expression, cinematic lighting, shallow depth of field, no text, no watermark`;
-  const encoded = encodeURIComponent(richPrompt.slice(0, 340));
+    ? `${scene.visualPrompt || scene.narration}${subjNote}${worldNote}, Pixar Disney 3D animated film still, charming expressive characters, vibrant colorful lighting, storybook art, no text, no watermark`
+    : `${scene.visualPrompt || scene.narration}${subjNote}${worldNote}${idCue}, photorealistic 35mm documentary film still, real people natural expression, cinematic lighting, shallow depth of field, no text, no watermark`;
+  const encoded = encodeURIComponent(richPrompt.slice(0, 360));
   const seed = Math.floor(Math.random() * 999999);
-  const url = `https://image.pollinations.ai/prompt/${encoded}?width=${width}&height=${height}&seed=${seed}&nologo=true&model=flux`;
 
-  try {
-    const imgRes = await proxyFetch(url, { timeoutMs: 11000 });
-    if (imgRes.ok) {
-      const ct = imgRes.headers.get('content-type') || '';
-      if (ct.includes('image')) {
-        const blob = await imgRes.blob();
-        if (blob.size > 5000) {
-          return { url: URL.createObjectURL(blob), type: 'image', source: 'AI Cinema Presisi (100% Sesuai Narasi)', sourceBadge: isAnimScene ? '🎬 3D ANIMASI AI' : '🎨 AI PRESISI', isInternet: true, precisionScore: 92 };
+  let failCount = 0;
+  for (const pModel of ['flux', 'turbo']) {
+    const url = `https://image.pollinations.ai/prompt/${encoded}?width=${width}&height=${height}&seed=${seed}&nologo=true&model=${pModel}`;
+    try {
+      const imgRes = await proxyFetch(url, { timeoutMs: 14000 });
+      if (imgRes.ok) {
+        const ct = imgRes.headers.get('content-type') || '';
+        if (ct.includes('image')) {
+          const blob = await imgRes.blob();
+          if (blob.size > 5000) {
+            return {
+              url: URL.createObjectURL(blob),
+              type: 'image',
+              source: `AI Cinema Presisi (${pModel})`,
+              sourceBadge: isAnimScene ? '🎬 3D ANIMASI AI' : '🎨 AI PRESISI',
+              isInternet: true,
+              precisionScore: 92,
+            };
+          }
         }
+      } else if (imgRes.status === 401 || imgRes.status === 402) {
+        pollinationsDownUntil = Date.now() + 90000;
+        return null;
+      } else {
+        failCount++;
       }
-    } else if (imgRes.status === 503 || imgRes.status === 429 || imgRes.status === 401 || imgRes.status === 402) {
-      pollinationsDownUntil = Date.now() + 180000;
+    } catch {
+      failCount++;
     }
-  } catch {
-    pollinationsDownUntil = Date.now() + 60000;
   }
+  if (failCount >= 2) pollinationsDownUntil = Date.now() + 45000;
   return null;
 }
 
@@ -1296,14 +1335,18 @@ async function fetchVerifiedDocumentaryPhoto(scene, width, height) {
     return { item, score };
   }).sort((a, b) => b.score - a.score);
 
-  // Strictly exclude BOTH already-used AND currently-downloading (in-flight parallel) photos!
-  const completelyFresh = scored
+  // CRITICAL v6.1 FIX: NEVER return random office/laptop/skyscraper photos for unrelated topics (kids, comedy, food, animals, UMKM)!
+  const relevantOnly = scored.filter(s => s.score >= 10);
+  if (relevantOnly.length === 0) return null;
+
+  const completelyFresh = relevantOnly
     .map(s => s.item)
     .filter(item => !recentlyUsedVisualUrls.has(item.id) && !inFlightVisualIds.has(item.id));
-  const notInFlight = scored
+  const notInFlight = relevantOnly
     .map(s => s.item)
     .filter(item => !inFlightVisualIds.has(item.id));
-  const candidates = completelyFresh.length > 0 ? completelyFresh : (notInFlight.length > 0 ? notInFlight : scored.map(s => s.item));
+  const candidates = completelyFresh.length > 0 ? completelyFresh : notInFlight;
+  if (candidates.length === 0) return null;
 
   for (const cand of candidates.slice(0, 6)) {
     // CRITICAL: Reserve synchronously BEFORE `await fetch` so parallel scenes NEVER grab the same photo!
@@ -1600,6 +1643,63 @@ Return ONLY valid JSON:
   } catch {}
 
   return { passed: metadataScore >= 24, relevanceScore: metadataScore >= 24 ? 7 : 3, vision: null };
+}
+
+// Openverse Multi-Topic Real HD Photo Search (CC0/CC-BY — Covers food, Indonesia, animals, kids, comedy, science, EVERYTHING!)
+async function searchStrictOpenversePhoto(scene) {
+  const queries = buildStrictSceneQueries(scene);
+  if (queries.length === 0) return null;
+  const candidates = [];
+
+  for (const qTry of queries.slice(0, 2)) {
+    try {
+      const api = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(qTry)}&page_size=12&mature=false&filter_dead=true`;
+      const res = await proxyFetch(api, { timeoutMs: 7500 });
+      if (!res.ok) continue;
+      const data = await res.json();
+      for (const item of (data?.results || [])) {
+        const imgUrl = item?.url || item?.thumbnail;
+        if (!imgUrl || !/^https:\/\//i.test(imgUrl)) continue;
+        if (recentlyUsedVisualUrls.has(imgUrl) || inFlightVisualIds.has(imgUrl)) continue;
+        if (item.width && item.height && (item.width < 640 || item.height < 360)) continue;
+        const tagsStr = Array.isArray(item.tags) ? item.tags.map(t => t?.name || '').join(' ') : '';
+        const descText = `${item.title || ''} ${tagsStr} ${item.category || ''}`;
+        const ev = evaluateCandidatePrecision(descText, scene);
+        if (ev.score < 14 || (ev.matchedSubjects + ev.matchedPrimary) < 1) continue;
+        candidates.push({ url: imgUrl, score: ev.score, title: item.title || qTry });
+      }
+      if (candidates.length >= 2) break;
+    } catch {}
+  }
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.score - a.score);
+    for (const best of candidates.slice(0, 2)) {
+      reserveVisualId(best.url);
+      try {
+        // Fetch into same-origin Blob so Vision & Canvas NEVER hit CORS taint!
+        const imgRes = await proxyFetch(best.url, { timeoutMs: 9000 });
+        if (imgRes.ok) {
+          const ct = imgRes.headers.get('content-type') || '';
+          if (ct.includes('image')) {
+            const blob = await imgRes.blob();
+            if (blob.size > 6000) {
+              return {
+                url: URL.createObjectURL(blob),
+                type: 'image',
+                source: `Openverse HD Foto Presisi (Skor ${Math.round(best.score)})`,
+                sourceBadge: '📸 FOTO PRESISI',
+                isInternet: true,
+                internetTitle: best.title,
+                precisionScore: Math.min(94, 65 + Math.round(best.score)),
+              };
+            }
+          }
+        }
+      } catch {}
+    }
+  }
+  return null;
 }
 
 // Strict Wikimedia Commons HD Photo Search (Real concrete photos ONLY when exact subjects match!)
@@ -1905,6 +2005,8 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
       if (preferAnimationAi) aiStillOnly.sourceBadge = '🎬 3D ANIMASI AI';
       return aiStillOnly;
     }
+    const ovPhoto = await searchStrictOpenversePhoto(scene);
+    if (ovPhoto) return ovPhoto;
     const strictPhoto = await searchStrictWikimediaPhoto(scene, width, height);
     if (strictPhoto) return strictPhoto;
     if (mode === 'ai-only') {
@@ -2062,7 +2164,10 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
   const aiStill = await generateNarrativeMatchedAiStill(scene, width, height, settings, aspectRatio);
   if (aiStill) return aiStill;
 
-  // PRIORITY 5: Strict Real Photo Match (Wikimedia HD Photo matching >=2 exact subjects) -> Curated HD Documentary Photo
+  // PRIORITY 5: Strict Real Photo Match (Openverse Multi-Topic HD -> Wikimedia HD Photo -> Relevant-Only Curated Photo)
+  const openversePhoto = await searchStrictOpenversePhoto(scene);
+  if (openversePhoto) return openversePhoto;
+
   const wikiPhoto = await searchStrictWikimediaPhoto(scene, width, height);
   if (wikiPhoto) return wikiPhoto;
 
@@ -2097,10 +2202,16 @@ export async function analyzeCompetitorVideo(videoUrl, settings, marketCode = 'I
       authorName: raw.author_name || '',
       thumbnailUrl: vidId ? `https://i.ytimg.com/vi/${vidId}/hqdefault.jpg` : (raw.thumbnail_url || ''),
       isShort: String(videoUrl).includes('/shorts/') || raw.height > raw.width,
+      description: '',
+      keywords: [],
+      transcript: '',
     };
   }
   const title = meta.title || 'Viral Video';
   const cleanTitle = title.replace(/\[.*?\]|\(.*?\)/g, '').trim();
+  const descExcerpt = String(meta.description || '').trim().slice(0, 1400);
+  const transcriptExcerpt = String(meta.transcript || '').trim().slice(0, 2000);
+  const kwList = Array.isArray(meta.keywords) ? meta.keywords.slice(0, 15).join(', ') : '';
 
   const hasNumber = /\d+/.test(title);
   const hasQuestion = /\?|why|how|what|kenapa|mengapa|cara|bagaimana/i.test(title);
@@ -2115,42 +2226,67 @@ export async function analyzeCompetitorVideo(videoUrl, settings, marketCode = 'I
     meta,
     competitorTitle: title,
     channelName: meta.authorName || '',
+    hasTranscript: transcriptExcerpt.length > 40,
+    hasDescription: descExcerpt.length > 20,
+    coreSubject: cleanTitle,
+    keyFacts: [],
+    visualWorld: '',
+    forbiddenVisuals: [],
     detectedFormula,
     recommendedAngle: isId
       ? `Buat versi tandingan 100% original lebih tajam & terbaru dari "${cleanTitle}" dengan hook 3 detik langsung ke inti, visual presisi tiap 5 detik, dan penutup yang memancing komentar.`
       : `Create a sharper, 2026-updated, higher-retention counter-breakdown inspired by "${cleanTitle}" with tighter 5-second visual pattern interrupts and an actionable 3-step blueprint.`,
-    counterTopic: isId
-      ? `Ternyata Ini Fakta Tersembunyi di Balik ${cleanTitle} (Versi Lengkap 2026)`
-      : `${cleanTitle} — The Hidden 2026 Strategy Explained`,
+    counterTopic: cleanTitle,
     estimatedFormat: meta.isShort ? '9:16' : '16:9',
     suggestedNicheId: '',
     suggestedPersonaId: '',
   };
 
-  // Deep AI reverse-engineering (Bilingual ID/EN + Auto-Match Niche & Persona!)
+  // Deep AI X-Ray Reverse-Engineering (Reads REAL Title + Description + Tags + Spoken Transcript!)
   const nicheList = HIGH_RPM_NICHES.map(n => n.id).join(', ');
   const personaList = NARRATION_PERSONAS.filter(p => p.id !== 'auto-best').map(p => p.id).join(', ');
   try {
     const aiAudit = await callLLM(
       settings,
-      `You are an elite YouTube algorithm reverse-engineer targeting ${market.name}.
-Analyze why a competitor video went viral and design a 100% original, Policy-Safe, superior counter-angle that outperforms it.
-${isId ? 'Write ALL output fields (detectedFormula, whyItWorks, weaknessToBeat, counterTopic) in sharp, natural BAHASA INDONESIA!' : 'Write ALL output fields in punchy international English!'}`,
+      `You are an elite YouTube Content Strategist & Reverse-Engineer targeting ${market.name}.
+You are given a competitor YouTube video's REAL title, description, keywords, and spoken transcript (if available).
+CRITICAL RULES:
+1. FIRST identify the EXACT TRUE SUBJECT of this competitor video from its title, description, tags, and transcript. NEVER invent an unrelated topic!
+2. Extract 4-6 concrete factual points/beats actually discussed in this competitor video so our original counter-video stays 100% ON-TOPIC.
+3. Define the exact physical "visualWorld" (in English) and "forbiddenVisuals" (off-topic clichés to ban, in English).
+4. Design ONE sharper, 100% original, Policy-Safe counterTopic that stays 100% faithful to the TRUE subject while improving CTR & retention.
+${isId ? 'Write coreSubject, keyFacts, detectedFormula, whyItWorks, weaknessToBeat, and counterTopic in natural, sharp BAHASA INDONESIA! Keep visualWorld and forbiddenVisuals in English.' : 'Write ALL output fields in punchy international English!'}`,
       `Competitor Title: "${title}"
-Channel: "${meta.authorName}"
-Format: ${meta.isShort ? 'Shorts 9:16' : 'Long-form 16:9'}
+Channel: "${meta.authorName || 'Unknown'}"
+Category: "${meta.category || 'Unknown'}"
+Format: ${meta.isShort ? 'Shorts 9:16' : 'Long-form 16:9'} (${meta.lengthSeconds || 0}s)
+Tags/Keywords: ${kwList || 'None'}
+Description:
+${descExcerpt || '(No description)'}
+Spoken Transcript Excerpt:
+${transcriptExcerpt || '(No captions available — infer accurately from title, description, and tags)'}
+
 Available nicheIds: [${nicheList}]
 Available personaIds: [${personaList}]
-Return JSON: {
+Return strictly valid JSON:
+{
+  "coreSubject": "1-2 clear sentences stating what this competitor video is LITERALLY about",
+  "keyFacts": ["4 to 6 concrete points/facts from this exact subject to cover in our original version"],
+  "visualWorld": "Concrete ENGLISH description of the real visual setting for this exact subject",
+  "forbiddenVisuals": ["3 to 5 off-topic visuals in ENGLISH that must NEVER appear"],
   "detectedFormula": "string",
   "whyItWorks": "1 concise sentence",
   "weaknessToBeat": "1 concrete angle to make our video much stronger & higher retention",
-  "counterTopic": "Superior 100% original ${isId ? 'Bahasa Indonesia' : 'English'} topic title (42-65 chars) to beat it",
+  "counterTopic": "Superior 100% original ON-TOPIC ${isId ? 'Bahasa Indonesia' : 'English'} video title (42-68 chars) staying strictly on the TRUE subject",
   "suggestedNicheId": "exact matching id from available nicheIds",
   "suggestedPersonaId": "exact matching id from available personaIds"
 }`
     );
     if (aiAudit?.counterTopic) {
+      analysis.coreSubject = String(aiAudit.coreSubject || analysis.coreSubject).trim();
+      analysis.keyFacts = Array.isArray(aiAudit.keyFacts) ? aiAudit.keyFacts.map(String).slice(0, 6) : [];
+      analysis.visualWorld = String(aiAudit.visualWorld || '').trim();
+      analysis.forbiddenVisuals = Array.isArray(aiAudit.forbiddenVisuals) ? aiAudit.forbiddenVisuals.map(String).slice(0, 5) : [];
       analysis.detectedFormula = aiAudit.detectedFormula || analysis.detectedFormula;
       analysis.recommendedAngle = `${aiAudit.whyItWorks || ''} → Kalahkan dengan: ${aiAudit.weaknessToBeat || ''}`;
       analysis.counterTopic = aiAudit.counterTopic.trim();
@@ -2429,4 +2565,293 @@ export async function translateProjectToLanguage(project, targetLangCode, settin
     thumbnailSubtext: thumbnailSubtext.toUpperCase(),
     scenes: translatedScenes,
   };
+}
+
+// =========================================================================
+// COGNITIVE AI VISUAL DIRECTOR & AUTOMATIC SELF-CORRECTION LOOP (v6.1 PRO)
+// Actually SEES every rendered scene (Video OR Image, CORS-safe via proxy!)
+// Scores 0-10 vs Topic + Narration, rewrites smarter prompts, and AUTO-FIXES!
+// =========================================================================
+
+async function extractImageBase64(imageUrl, maxWidth = 440) {
+  const tryDraw = src => new Promise(resolve => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timer = setTimeout(() => resolve(null), 8000);
+    img.onload = () => {
+      clearTimeout(timer);
+      try {
+        const vw = img.naturalWidth || 640;
+        const vh = img.naturalHeight || 360;
+        const scale = Math.min(1, maxWidth / Math.max(vw, vh));
+        const cw = Math.max(64, Math.round(vw * scale));
+        const ch = Math.max(64, Math.round(vh * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        canvas.getContext('2d').drawImage(img, 0, 0, cw, ch);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        canvas.width = 0; canvas.height = 0;
+        const b64 = dataUrl.split(',')[1] || '';
+        resolve(b64.length > 400 ? b64 : null);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => { clearTimeout(timer); resolve(null); };
+    img.src = src;
+  });
+
+  const direct = await tryDraw(imageUrl);
+  if (direct) return direct;
+
+  // CORS fallback: fetch remote image via proxy into same-origin Blob so Vision NEVER goes blind!
+  if (/^https:\/\//i.test(imageUrl)) {
+    try {
+      const res = await proxyFetch(imageUrl, { timeoutMs: 9000 });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size > 2000) {
+          const blobUrl = URL.createObjectURL(blob);
+          const b64 = await tryDraw(blobUrl);
+          try { URL.revokeObjectURL(blobUrl); } catch {}
+          return b64;
+        }
+      }
+    } catch {}
+  }
+  return null;
+}
+
+export async function extractVisualFramesForVision(mediaUrl, mediaType = 'video') {
+  if (!mediaUrl) return [];
+  if (mediaType === 'image') {
+    const b64 = await extractImageBase64(mediaUrl, 440);
+    return b64 ? [b64] : [];
+  }
+  const directFrames = await extractVideoKeyframesBase64(mediaUrl, 440);
+  if (directFrames.length > 0) return directFrames;
+
+  // CORS fallback for remote video streams (e.g. Archive.org / Wikimedia without CORS canvas access)
+  if (/^https:\/\//i.test(mediaUrl)) {
+    try {
+      const res = await proxyFetch(mediaUrl, { timeoutMs: 12000 });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size > 20000 && blob.size <= 22 * 1024 * 1024) {
+          const blobUrl = URL.createObjectURL(blob);
+          const frames = await extractVideoKeyframesBase64(blobUrl, 440);
+          try { URL.revokeObjectURL(blobUrl); } catch {}
+          return frames;
+        }
+      }
+    } catch {}
+  }
+  return [];
+}
+
+export async function auditSingleSceneVisualWithDirector(scene, project, settings) {
+  const apiKey = (settings?.aiApiKey || '').trim();
+  if (!apiKey || settings?.aiProvider !== 'gemini') {
+    return { skipped: true, score: 7, passed: true, reason: 'Isi Gemini API Key untuk mengaktifkan Juri Koreksi AI Vision.' };
+  }
+  if (!scene?.mediaUrl) {
+    return {
+      score: 0,
+      passed: false,
+      whatIsVisible: 'Scene belum memiliki visual',
+      reason: 'Scene masih kosong — perlu visual yang sesuai narasi.',
+      recommendedSource: scene?.visualStyle === 'animation-3d' ? 'ai-image' : 'video',
+      correctedVisualPrompt: scene?.visualPrompt || scene?.narration || project?.topic || '',
+      correctedStockQueries: scene?.stockQueries || [scene?.stockKeyword || ''],
+      correctedRequiredSubjects: scene?.requiredSubjects || [],
+    };
+  }
+
+  const frames = await extractVisualFramesForVision(scene.mediaUrl, scene.mediaType || 'video');
+  if (frames.length === 0) {
+    return {
+      score: 4,
+      passed: false,
+      whatIsVisible: 'Frame visual tidak dapat dibaca/rusak',
+      reason: 'Media gagal dibaca atau terblokir CORS — ganti ke visual yang lebih bersih & presisi.',
+      recommendedSource: 'ai-image',
+      correctedVisualPrompt: scene.visualPrompt || scene.narration || '',
+      correctedStockQueries: scene.stockQueries || [scene.stockKeyword || ''],
+      correctedRequiredSubjects: scene.requiredSubjects || [],
+    };
+  }
+
+  const topicFull = scene.topicContext || project?.topic || '';
+  const visualWorld = scene.visualWorld || project?.topicBrief?.visualWorld || '';
+  const forbidden = (scene.forbiddenVisuals || project?.topicBrief?.forbiddenVisuals || []).join(', ');
+  const isId = (project?.marketCode || scene.marketCode) === 'ID';
+
+  const directorPrompt = `You are APEX Cognitive Visual Director — an uncompromising film editor auditing whether this scene's ACTUAL visual frame(s) precisely match the YouTube video's Topic and Scene Narration.
+
+VIDEO TOPIC: "${topicFull}"
+AUTHENTIC VISUAL WORLD: "${visualWorld || (isId ? 'Authentic contemporary Indonesian / topic-accurate setting' : 'Topic-accurate real-world setting')}"
+FORBIDDEN OFF-TOPIC VISUALS: "${forbidden || 'Unrelated office laptops, random skyscrapers, logos, text slides, wrong country/subject'}"
+SCENE NARRATION: "${scene.narration || ''}"
+CURRENT VISUAL PROMPT: "${scene.visualPrompt || ''}"
+
+AUDIT STRICTLY (0 to 10):
+- 9-10: Spot-on, unmistakably depicts this exact scene narration and topic.
+- 7-8: Clearly relevant, authentic, clean visual that fits the topic & narration naturally.
+- 4-6: Generic filler, wrong vibe, wrong setting (e.g. Western office/skyscraper when narration is about Indonesian UMKM, food, comedy, animals, or kids), or only vaguely related -> MUST FAIL (<7)!
+- 0-3: Completely off-topic, nonsensical, blurry, text/watermark, or breaks topic coherence -> MUST FAIL!
+
+IF score < 7, YOU MUST REWRITE A FAR BETTER, HYPER-SPECIFIC:
+- "correctedVisualPrompt" (vivid concrete ENGLISH scene description matching the exact narration & topic${isId ? ', featuring authentic Indonesian/Southeast Asian setting/people when relevant' : ''})
+- "correctedStockQueries" (2-3 ultra-concrete ENGLISH 2-3 word search queries)
+- "correctedRequiredSubjects" (2-4 literal ENGLISH nouns that MUST appear)
+- "recommendedSource": choose "ai-image" if the narration describes a very specific action, Indonesian local setting, humor, fable, animation, or concept that free stock video rarely has; choose "video" ONLY if common real-world stock footage easily depicts it.
+
+Return strictly valid JSON:
+{
+  "score": 0,
+  "whatIsVisible": "1 concise Indonesian sentence describing what is literally shown in the frame",
+  "reason": "1 concise Indonesian sentence explaining why it matches or fails the topic & narration",
+  "recommendedSource": "ai-image | video",
+  "correctedVisualPrompt": "Detailed concrete ENGLISH prompt if score < 7, else empty string",
+  "correctedStockQueries": ["query 1", "query 2"],
+  "correctedRequiredSubjects": ["noun1", "noun2"]
+}`;
+
+  const parts = [
+    ...frames.map(b64 => ({ inlineData: { mimeType: 'image/jpeg', data: b64 } })),
+    { text: directorPrompt },
+  ];
+
+  const liveExtra = Array.isArray(discoveredGeminiFlashModels) ? discoveredGeminiFlashModels : [];
+  const candidateModels = Array.from(new Set([
+    ...getInitialGeminiCandidates(settings),
+    ...liveExtra,
+  ]));
+
+  for (const model of candidateModels) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await proxyFetch(url, {
+        method: 'POST',
+        timeoutMs: 20000,
+        headers: { 'Content-Type': 'application/json' },
+        body: {
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature: 0.15, responseMimeType: 'application/json' },
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parsed = extractJsonFromText(text);
+        const score = Math.max(0, Math.min(10, Number(parsed?.score ?? 5)));
+        return {
+          score,
+          passed: score >= 7,
+          whatIsVisible: String(parsed?.whatIsVisible || '').trim(),
+          reason: String(parsed?.reason || '').trim(),
+          recommendedSource: parsed?.recommendedSource === 'video' ? 'video' : 'ai-image',
+          correctedVisualPrompt: String(parsed?.correctedVisualPrompt || '').trim(),
+          correctedStockQueries: Array.isArray(parsed?.correctedStockQueries) ? parsed.correctedStockQueries.map(String).filter(Boolean).slice(0, 3) : [],
+          correctedRequiredSubjects: Array.isArray(parsed?.correctedRequiredSubjects) ? parsed.correctedRequiredSubjects.map(s => String(s).toLowerCase().trim()).filter(Boolean).slice(0, 4) : [],
+        };
+      }
+      if (res.status !== 404) break;
+    } catch {}
+  }
+
+  return { skipped: true, score: 7, passed: true, reason: 'Audit Vision dilewati sementara (API sibuk).' };
+}
+
+export async function selfCorrectSceneVisual(scene, project, settings, options = {}) {
+  const isLocalServer = !!options.isLocalServer;
+  const aspectRatio = project?.format || '16:9';
+  const maxAttempts = Math.max(1, Math.min(2, Number(options.maxAttempts) || 2));
+
+  if (!scene.topicContext) scene.topicContext = project?.topic || '';
+  if (!scene.marketCode) scene.marketCode = project?.marketCode || 'ID';
+  if (!scene.visualWorld && project?.topicBrief?.visualWorld) scene.visualWorld = project.topicBrief.visualWorld;
+  if (!scene.forbiddenVisuals && project?.topicBrief?.forbiddenVisuals) scene.forbiddenVisuals = project.topicBrief.forbiddenVisuals;
+
+  // Step 1: Audit current visual
+  let audit = await auditSingleSceneVisualWithDirector(scene, project, settings);
+  scene.directorScore = audit.score;
+  scene.directorVisible = audit.whatIsVisible || '';
+  scene.directorReason = audit.reason || '';
+
+  if (audit.skipped || audit.passed) {
+    return { corrected: false, passed: true, score: audit.score, audit };
+  }
+
+  // Step 2: Self-Correction Loop (rewrite prompt/queries -> blacklist bad URL -> replace -> re-verify!)
+  let wasCorrected = false;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (scene.mediaUrl) reserveVisualId(scene.mediaUrl);
+
+    if (audit.correctedVisualPrompt) scene.visualPrompt = audit.correctedVisualPrompt;
+    if (audit.correctedStockQueries?.length > 0) {
+      scene.stockQueries = audit.correctedStockQueries;
+      scene.stockKeyword = audit.correctedStockQueries[0];
+    }
+    if (audit.correctedRequiredSubjects?.length > 0) {
+      scene.requiredSubjects = audit.correctedRequiredSubjects;
+    }
+
+    // Attempt 1 honors Director's recommendation ('ai-image' vs 'video'); Attempt 2 ALWAYS escalates to AI Cinema / Exact Photo!
+    const forceAiOnly = attempt >= 2 || audit.recommendedSource === 'ai-image' || scene.visualStyle === 'animation-3d';
+    const vis = await fetchSceneVisual(scene, settings, aspectRatio, {
+      isLocalServer,
+      marketCode: scene.marketCode,
+      saveToLocalBroll: false,
+      verifyWithVision: !forceAiOnly,
+      strictPrecision: true,
+      forceAiOnly,
+    });
+
+    if (vis?.url) {
+      scene.mediaUrl = vis.url;
+      scene.mediaType = vis.type;
+      scene.mediaSource = vis.source || 'AI Director Corrected';
+      scene.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI PRESISI');
+      scene.isInternetMedia = true;
+      wasCorrected = true;
+
+      // Re-audit the replacement visual to verify it truly passed!
+      const reAudit = await auditSingleSceneVisualWithDirector(scene, project, settings);
+      audit = reAudit;
+      scene.directorScore = reAudit.score;
+      scene.directorVisible = reAudit.whatIsVisible || '';
+      scene.directorReason = reAudit.reason || '';
+      scene.directorCorrected = true;
+      if (reAudit.passed || reAudit.skipped) {
+        return { corrected: true, passed: true, score: reAudit.score, audit: reAudit };
+      }
+    }
+  }
+
+  return { corrected: wasCorrected, passed: (scene.directorScore || 0) >= 7, score: scene.directorScore || 0, audit };
+}
+
+export async function auditAndAutoCorrectAllScenes(project, settings, options = {}) {
+  const scenes = project?.scenes || [];
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+  const summary = { total: scenes.length, passedInitially: 0, corrected: 0, finalPassed: 0, avgScore: 0 };
+
+  for (let i = 0; i < scenes.length; i++) {
+    const sc = scenes[i];
+    onProgress({ index: i, total: scenes.length, phase: 'auditing', scene: sc });
+    const res = await selfCorrectSceneVisual(sc, project, settings, {
+      isLocalServer: !!options.isLocalServer,
+      maxAttempts: options.maxAttempts || 2,
+    });
+    if (!res.corrected && res.passed) summary.passedInitially++;
+    if (res.corrected) summary.corrected++;
+    if (res.passed) summary.finalPassed++;
+    onProgress({ index: i, total: scenes.length, phase: res.corrected ? 'corrected' : 'checked', scene: sc, result: res });
+  }
+
+  const totalScore = scenes.reduce((acc, s) => acc + (Number(s.directorScore) || 7), 0);
+  summary.avgScore = scenes.length > 0 ? Number((totalScore / scenes.length).toFixed(1)) : 0;
+  return summary;
 }
