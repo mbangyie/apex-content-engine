@@ -18,6 +18,7 @@ const ALLOWED_PROXY_HOSTS = new Set([
   'upload.wikimedia.org',
   'thumb.wikimedia.org',
   'en.wikipedia.org',
+  'id.wikipedia.org',
   'images.unsplash.com',
   'images-api.nasa.gov',
   'images-assets.nasa.gov',
@@ -31,6 +32,10 @@ const ALLOWED_PROXY_HOSTS = new Set([
   'i.ytimg.com',
   'archive.org',
   'trends.google.com',
+  'api.openverse.org',
+  'stocksnap.io',
+  'cdn.stocksnap.io',
+  'live.staticflickr.com',
 ]);
 
 function isAllowedProxyHost(hostname) {
@@ -180,6 +185,83 @@ async function fetchGoogleDailyBreakoutTrends(gl = 'US') {
   return [];
 }
 
+function extractBalancedJson(text, marker) {
+  const idx = text.indexOf(marker);
+  if (idx === -1) return null;
+  const start = text.indexOf('{', idx + marker.length);
+  if (start === -1) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < text.length && i < start + 350000; i++) {
+    const ch = text[i];
+    if (esc) { esc = false; continue; }
+    if (ch === '\\' && inStr) { esc = true; continue; }
+    if (ch === '"') { inStr = !inStr; continue; }
+    if (!inStr) {
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try { return JSON.parse(text.slice(start, i + 1)); } catch { return null; }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+async function scrapeYouTubeDeepDetails(videoId) {
+  const details = { description: '', keywords: [], lengthSeconds: 0, viewCount: 0, category: '', transcript: '', transcriptLang: '' };
+  if (!videoId) return details;
+  try {
+    const watchRes = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=id`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+    });
+    if (!watchRes.ok) return details;
+    const html = await watchRes.text();
+    const pr = extractBalancedJson(html, 'ytInitialPlayerResponse =') || extractBalancedJson(html, 'var ytInitialPlayerResponse =');
+    const vd = pr?.videoDetails;
+    if (vd) {
+      details.description = String(vd.shortDescription || '').trim().slice(0, 1800);
+      details.keywords = Array.isArray(vd.keywords) ? vd.keywords.map(String).slice(0, 18) : [];
+      details.lengthSeconds = Number(vd.lengthSeconds || 0);
+      details.viewCount = Number(vd.viewCount || 0);
+    }
+    const micro = pr?.microformat?.playerMicroformatRenderer;
+    if (micro?.category) details.category = String(micro.category);
+
+    // Extract real YouTube subtitles / transcript if available
+    const tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+    if (Array.isArray(tracks) && tracks.length > 0) {
+      const preferred = tracks.find(t => t.languageCode === 'id' && !t.kind)
+        || tracks.find(t => t.languageCode === 'id')
+        || tracks.find(t => String(t.languageCode || '').startsWith('en') && !t.kind)
+        || tracks.find(t => String(t.languageCode || '').startsWith('en'))
+        || tracks[0];
+      if (preferred?.baseUrl) {
+        try {
+          const capRes = await fetch(preferred.baseUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+          if (capRes.ok) {
+            const xml = await capRes.text();
+            const chunks = [];
+            const re = /<text[^>]*>([\s\S]*?)<\/text>/gi;
+            let m;
+            while ((m = re.exec(xml)) !== null) {
+              const seg = decodeXml(m[1]).replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/\s+/g, ' ').trim();
+              if (seg) chunks.push(seg);
+            }
+            details.transcript = chunks.join(' ').slice(0, 2400);
+            details.transcriptLang = String(preferred.languageCode || '');
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+  return details;
+}
+
 export async function onRequest(context) {
   const { request } = context;
   if (request.method === 'OPTIONS') {
@@ -201,7 +283,7 @@ export async function onRequest(context) {
       ok: true,
       mode: 'cloud',
       region: 'Cloudflare Pages',
-      engine: 'APEX Cloud Edge v5.3',
+      engine: 'APEX Cloud Edge v6.2 PRO',
       voices: [],
     });
   }
@@ -212,10 +294,11 @@ export async function onRequest(context) {
     const hl = url.searchParams.get('hl') || 'en';
     if (!q) return jsonResponse({ error: "Missing 'q'" }, 400);
 
+    const isIdLang = String(hl || '').toLowerCase().startsWith('id');
     const [ytBase, ytHow, ytWhy, ytVs, webSug, breakingNews, breakoutTrends] = await Promise.all([
       fetchSuggestions(q, gl, hl, 'yt'),
-      fetchSuggestions(`how to ${q}`, gl, hl, 'yt'),
-      fetchSuggestions(`why ${q}`, gl, hl, 'yt'),
+      fetchSuggestions(isIdLang ? `cara ${q}` : `how to ${q}`, gl, hl, 'yt'),
+      fetchSuggestions(isIdLang ? `kenapa ${q}` : `why ${q}`, gl, hl, 'yt'),
       fetchSuggestions(`${q} vs`, gl, hl, 'yt'),
       fetchSuggestions(q, gl, hl, 'web'),
       fetchBreakingNewsRss(q, gl, hl),
@@ -242,11 +325,14 @@ export async function onRequest(context) {
     const videoId = m ? m[1] : null;
     const watchUrl = videoId ? `https://www.youtube.com/watch?v=${videoId}` : target;
     try {
-      const res = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`, {
-        headers: { 'User-Agent': 'APEX-Content-Engine/5.3' },
-      });
-      if (!res.ok) return jsonResponse({ error: `YouTube metadata unavailable (${res.status})` }, res.status);
-      const meta = await res.json();
+      const [oembedRes, deep] = await Promise.all([
+        fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`, {
+          headers: { 'User-Agent': 'APEX-Content-Engine/6.1' },
+        }),
+        scrapeYouTubeDeepDetails(videoId),
+      ]);
+      if (!oembedRes.ok) return jsonResponse({ error: `YouTube metadata unavailable (${oembedRes.status})` }, oembedRes.status);
+      const meta = await oembedRes.json();
       return jsonResponse({
         ok: true,
         videoId,
@@ -255,9 +341,16 @@ export async function onRequest(context) {
         authorName: meta.author_name || '',
         authorUrl: meta.author_url || '',
         thumbnailUrl: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : (meta.thumbnail_url || ''),
-        isShort: target.includes('/shorts/') || meta.height > meta.width,
+        isShort: target.includes('/shorts/') || meta.height > meta.width || (deep.lengthSeconds > 0 && deep.lengthSeconds <= 62),
         width: meta.width,
         height: meta.height,
+        description: deep.description || '',
+        keywords: deep.keywords || [],
+        category: deep.category || '',
+        lengthSeconds: deep.lengthSeconds || 0,
+        viewCount: deep.viewCount || 0,
+        transcript: deep.transcript || '',
+        transcriptLang: deep.transcriptLang || '',
       });
     } catch (err) {
       return jsonResponse({ error: err.message }, 500);
@@ -304,7 +397,10 @@ export async function onRequest(context) {
         return jsonResponse({ error: `Host not allowed: ${parsed.hostname}` }, 403);
       }
       const headers = new Headers();
-      headers.set('User-Agent', 'APEX-Content-Engine/5.3');
+      const isWikiHost = parsed.hostname.endsWith('wikimedia.org') || parsed.hostname.endsWith('wikipedia.org');
+      headers.set('User-Agent', isWikiHost
+        ? 'APEXContentEngine/6.2 (https://apex-content-engine.pages.dev)'
+        : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36');
       if (payload.headers && typeof payload.headers === 'object') {
         for (const [k, v] of Object.entries(payload.headers)) {
           if (!['host', 'content-length'].includes(k.toLowerCase())) headers.set(k, String(v));
@@ -354,7 +450,7 @@ export async function onRequest(context) {
       };
       const status = {
         privacyStatus: payload.publishAtIso ? 'private' : (payload.privacyStatus || 'private'),
-        selfDeclaredMadeForKids: false,
+        selfDeclaredMadeForKids: !!payload.madeForKids,
         ...(payload.publishAtIso ? { publishAt: payload.publishAtIso } : {}),
       };
       const initRes = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
@@ -368,8 +464,15 @@ export async function onRequest(context) {
         },
         body: JSON.stringify({ snippet, status }),
       });
-      if (!initRes.ok) return jsonResponse({ error: await initRes.text() }, initRes.status);
-      return jsonResponse({ ok: true, uploadUrl: initRes.headers.get('location'), publishAtIso: payload.publishAtIso || null });
+      if (!initRes.ok) {
+        const rawErr = await initRes.text();
+        return jsonResponse({ ok: false, error: rawErr, status: initRes.status }, initRes.status);
+      }
+      const uploadUrl = initRes.headers.get('location') || initRes.headers.get('Location') || '';
+      if (!uploadUrl) {
+        return jsonResponse({ ok: false, error: 'YouTube API tidak mengembalikan Resumable Upload URL.' }, 502);
+      }
+      return jsonResponse({ ok: true, uploadUrl, publishAtIso: payload.publishAtIso || null });
     } catch (err) {
       return jsonResponse({ error: err.message }, 500);
     }
