@@ -1322,3 +1322,32 @@ input[type="range"] {
     gap: 8px;
   }
 }
+
+
+/* === v5.5.2 Mobile Fast-Upload Live Progress Bar === */
+.upload-live-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(6, 182, 212, 0.10);
+  border: 1px solid rgba(6, 182, 212, 0.32);
+}
+.upload-live-txt {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #67e8f9;
+  margin-bottom: 6px;
+}
+.upload-live-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.8);
+  overflow: hidden;
+}
+.upload-live-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #06b6d4, #34d399);
+  transition: width 0.25s ease;
+}
