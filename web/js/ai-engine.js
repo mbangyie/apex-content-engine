@@ -417,7 +417,7 @@ function getInitialGeminiCandidates(settings) {
 
 async function callLLM(settings, systemPrompt, userPrompt) {
   const provider = settings.aiProvider || 'local';
-  const apiKey = (settings.aiApiKey || '').trim();
+  const apiKey = String(settings.aiApiKey || '').replace(/[\s\u200B-\u200D\uFEFF]+/g, '').trim();
 
   if (provider === 'local' || !apiKey) {
     return null;

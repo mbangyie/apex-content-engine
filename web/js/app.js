@@ -2991,17 +2991,19 @@ function bindAllEvents() {
 
   // Settings & Backup
   $('btnSaveSettings').addEventListener('click', () => {
+    const cleanKey = v => String(v || '').replace(/[\s\u200B-\u200D\uFEFF]+/g, '').trim();
     state.settings.aiProvider = $('cfgAiProvider').value;
     state.settings.aiModel = ($('cfgAiModel').value.trim().replace(/\s+/g, '-')) || 'gemini-3.1-flash-lite';
     $('cfgAiModel').value = state.settings.aiModel;
-    state.settings.aiApiKey = $('cfgAiApiKey').value.trim();
+    state.settings.aiApiKey = cleanKey($('cfgAiApiKey').value);
+    $('cfgAiApiKey').value = state.settings.aiApiKey;
     state.settings.ttsProvider = $('ttsProviderSelect').value;
     if ($('cfgVisualProvider')) state.settings.visualProvider = $('cfgVisualProvider').value;
     if ($('robotVisualModeSelect')) $('robotVisualModeSelect').value = state.settings.visualProvider;
-    state.settings.elevenLabsApiKey = $('cfgElevenKey').value.trim();
-    state.settings.openaiTtsApiKey = $('cfgOpenAiTtsKey').value.trim();
-    state.settings.pexelsApiKey = $('cfgPexelsKey').value.trim();
-    state.settings.pixabayApiKey = $('cfgPixabayKey').value.trim();
+    state.settings.elevenLabsApiKey = cleanKey($('cfgElevenKey').value);
+    state.settings.openaiTtsApiKey = cleanKey($('cfgOpenAiTtsKey').value);
+    state.settings.pexelsApiKey = cleanKey($('cfgPexelsKey').value);
+    state.settings.pixabayApiKey = cleanKey($('cfgPixabayKey').value);
     state.project.bgmStyle = $('bgmStyleSelect').value;
     saveSettingsToStorage();
     $('settingsSavedMsg').textContent = '✅ Tersimpan!';
