@@ -629,8 +629,8 @@ function injectAlgorithmTelemetryCard() {
   card.innerHTML = `
     <div class="card-header spread">
       <div>
-        <h3>🧠 Otak Algoritma Target Luar Negeri (Tier-1 CTR & Retensi)</h3>
-        <p id="algoStrategySub">Audit otomatis hook 3 detik pertama, CTR judul, ritme visual, & keamanan YPP</p>
+        <h3>🧠 Otak Algoritma, Presisi Visual & Bedah Kompetitor (ID + Global)</h3>
+        <p id="algoStrategySub">Audit otomatis hook 3 detik, CTR judul, juri AI Vision presisi, & kloning sudut pandang kompetitor</p>
       </div>
       <span class="badge badge-cyan" id="algoOverallBadge">Skor Viral: --/100</span>
     </div>
@@ -640,14 +640,18 @@ function injectAlgorithmTelemetryCard() {
       <div class="mini-score-card"><div class="mini-score-row"><span>🧲 Retensi Loop</span><strong id="algoPaceVal">--</strong></div></div>
       <div class="mini-score-card"><div class="mini-score-row"><span>🛡️ Policy & Anti-AI</span><strong id="algoSafeVal">--</strong></div></div>
     </div>
-    <div class="quick-actions-row" style="margin-bottom:10px;">
-      <label class="checkbox-pill" style="border-color: rgba(6, 182, 212, 0.4);">
+    <div class="quick-actions-row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+      <label class="checkbox-pill" style="border-color: rgba(6, 182, 212, 0.45);">
         <input type="checkbox" id="chkVisionVerifyInternet" checked />
-        <span>👁️ Verifikasi Video Internet dengan <strong>AI Vision</strong> (tolak klip meleset & otomatis simpan indeks)</span>
+        <span>👁️ Juri <strong>AI Vision Ketat</strong> (nilai frame video 0–10 vs narasi, tolak &lt;7/10)</span>
+      </label>
+      <label class="checkbox-pill" style="border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.10);">
+        <input type="checkbox" id="chkStrictVisualPrecision" checked />
+        <span>🎯 <strong>Mode Presisi Ketat</strong> (video stok meleset otomatis dialihkan ke AI Cinema 100% pas narasi)</span>
       </label>
     </div>
     <div class="input-group">
-      <input type="text" id="competitorUrlInput" placeholder="🕵️ Tempel link video YouTube kompetitor viral untuk dibedah & dikloning sudut pandangnya..." />
+      <input type="text" id="competitorUrlInput" placeholder="🕵️ Tempel link YouTube / Shorts kompetitor viral (ID atau Luar) untuk dibedah & dikloning..." />
       <button class="btn btn-secondary" id="btnCloneCompetitor">🕵️ Bedah & Kloning</button>
     </div>
     <div id="algoTipsBox" class="hint-text" style="margin-top:8px;"></div>
@@ -660,14 +664,29 @@ function injectAlgorithmTelemetryCard() {
     $('btnCloneCompetitor').disabled = true;
     $('btnCloneCompetitor').textContent = '⏳ Membedah...';
     try {
-      const res = await analyzeCompetitorVideo(url, state.settings);
+      const activeMarket = $('marketSelect')?.value || state.project.marketCode || 'ID';
+      const res = await analyzeCompetitorVideo(url, state.settings, activeMarket);
       state.project.topic = res.counterTopic;
       state.project.name = res.counterTopic.slice(0, 44);
+      state.project.competitorBrief = {
+        competitorTitle: res.competitorTitle || res.meta?.title || '',
+        channelName: res.channelName || res.meta?.authorName || '',
+        detectedFormula: res.detectedFormula || '',
+        recommendedAngle: res.recommendedAngle || '',
+      };
       $('topicInput').value = res.counterTopic;
       $('projectTitleInput').value = state.project.name;
       if (res.estimatedFormat === '9:16') $('outputModeSelect').value = 'shorts';
-      $('algoTipsBox').innerHTML = `✅ <strong>Formula Kompetitor:</strong> ${res.detectedFormula} — ${res.recommendedAngle}`;
-      toast('🕵️ Video kompetitor berhasil dibedah! Topik tandingan siap dijalankan.');
+      if (res.suggestedNicheId && $('nicheSelect')) {
+        $('nicheSelect').value = res.suggestedNicheId;
+        state.project.nicheId = res.suggestedNicheId;
+      }
+      if (res.suggestedPersonaId && $('personaSelect')) {
+        $('personaSelect').value = res.suggestedPersonaId;
+        state.project.personaId = res.suggestedPersonaId;
+      }
+      $('algoTipsBox').innerHTML = `✅ <strong>Hasil Bedah "${(res.competitorTitle || '').slice(0, 52)}":</strong><br/>• <strong>Formula:</strong> ${res.detectedFormula}<br/>• <strong>Strategi Kalahkan:</strong> ${res.recommendedAngle}<br/>• <em>Brief kloning sudah terkunci ke Otak Robot — tinggal klik "⚡ JALANKAN ROBOT AUTOPILOT" atau "📝 Buat & Review Dulu"!</em>`;
+      toast('🕵️ Video kompetitor berhasil dibedah & brief kloning siap dijalankan!');
     } catch (err) {
       toast(`Gagal bedah kompetitor: ${err.message}`);
     } finally {
@@ -1127,6 +1146,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
       madeForKids: !!state.project.madeForKids,
       newsContext: liveNewsContext,
       topWinners,
+      competitorBrief: state.project.competitorBrief || null,
     }, state.settings);
 
     const activeMarketObj = TARGET_MARKETS.find(m => m.code === state.project.marketCode) || TARGET_MARKETS[0];
@@ -1192,6 +1212,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
     const visualJob = runParallelPool(scenes, visConcurrency, async (sc, i) => {
       try {
         const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
+        const wantStrictPrecision = $('chkStrictVisualPrecision') ? !!$('chkStrictVisualPrecision').checked : true;
 
         if (useHybridLocalFirst && localBrollPool.length > 0 && i % 2 === 1) {
           // Hybrid mode: at most half the scenes from fresh cooldown-checked broll/, rest from Internet for variety!
@@ -1213,8 +1234,9 @@ async function runFullRobot(autoRenderAndUpload = true) {
         const vis = await fetchSceneVisual(sc, state.settings, state.project.format, {
           isLocalServer,
           marketCode: state.project.marketCode,
-          saveToLocalBroll: false, // Streaming cepat & tidak memenuhi folder broll/ dengan klip berulang
+          saveToLocalBroll: false,
           verifyWithVision: wantVisionVerify,
+          strictPrecision: wantStrictPrecision,
         });
         if (vis.warning && !veoWarnShown) {
           veoWarnShown = true;
@@ -1951,9 +1973,10 @@ function renderCompactScenes() {
         <div style="font-size:11.5px;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${s.narration}</div>
         ${visionHint}
         <div class="btn-row">
-          <button class="btn btn-secondary btn-sm btn-reroll-vis" data-idx="${idx}">🔄 Ganti</button>
+          <button class="btn btn-secondary btn-sm btn-reroll-vis" data-idx="${idx}" title="Cari ulang video/visual presisi baru">🔄 Ganti</button>
+          <button class="btn btn-ghost btn-sm btn-force-ai-vis" data-idx="${idx}" title="Buat langsung visual AI Cinema 100% sesuai kalimat scene ini">🎨 AI Pas</button>
           <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
-            📁 Upload
+            📁
             <input type="file" accept="video/mp4,video/webm,image/*" class="hidden input-one-media" data-idx="${idx}" />
           </label>
         </div>
@@ -1961,24 +1984,37 @@ function renderCompactScenes() {
     `;
   }).join('');
 
-  container.querySelectorAll('.btn-reroll-vis').forEach(btn => btn.addEventListener('click', async () => {
+  const runOneSceneVisual = async (btn, forceAiOnly = false) => {
     const idx = Number(btn.dataset.idx);
     btn.disabled = true;
     btn.textContent = '⏳';
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
-    const vis = await fetchSceneVisual(state.project.scenes[idx], state.settings, state.project.format, { isLocalServer, marketCode: state.project.marketCode, saveToLocalBroll: false, verifyWithVision: wantVisionVerify });
+    const wantStrictPrecision = $('chkStrictVisualPrecision') ? !!$('chkStrictVisualPrecision').checked : true;
+    const sc = state.project.scenes[idx];
+    if (sc && !sc.topicContext) sc.topicContext = state.project.topic;
+    const vis = await fetchSceneVisual(sc, state.settings, state.project.format, {
+      isLocalServer,
+      marketCode: state.project.marketCode,
+      saveToLocalBroll: false,
+      verifyWithVision: wantVisionVerify,
+      strictPrecision: wantStrictPrecision,
+      forceAiOnly,
+    });
     if (vis.url) {
-      state.project.scenes[idx].mediaUrl = vis.url;
-      state.project.scenes[idx].mediaType = vis.type;
-      state.project.scenes[idx].mediaSource = vis.source || '';
-      state.project.scenes[idx].mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI CINEMA');
-      state.project.scenes[idx].isInternetMedia = true;
+      sc.mediaUrl = vis.url;
+      sc.mediaType = vis.type;
+      sc.mediaSource = vis.source || '';
+      sc.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI PRESISI');
+      sc.isInternetMedia = true;
       if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
     }
     renderAllViews();
     videoEngine.loadProject(state.project, state.videoMode);
-  }));
+  };
+
+  container.querySelectorAll('.btn-reroll-vis').forEach(btn => btn.addEventListener('click', () => runOneSceneVisual(btn, false)));
+  container.querySelectorAll('.btn-force-ai-vis').forEach(btn => btn.addEventListener('click', () => runOneSceneVisual(btn, true)));
 
   container.querySelectorAll('.input-one-media').forEach(el => el.addEventListener('change', e => {
     const file = e.target.files?.[0];
@@ -2507,7 +2543,9 @@ function bindAllEvents() {
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
     await runParallelPool(state.project.scenes, 3, async (sc, i) => {
-      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, marketCode: state.project.marketCode, saveToLocalBroll: false, verifyWithVision: wantVisionVerify });
+      if (!sc.topicContext) sc.topicContext = state.project.topic;
+      const wantStrictPrecision = $('chkStrictVisualPrecision') ? !!$('chkStrictVisualPrecision').checked : true;
+      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, marketCode: state.project.marketCode, saveToLocalBroll: false, verifyWithVision: wantVisionVerify, strictPrecision: wantStrictPrecision });
       if (vis.url) {
         sc.mediaUrl = vis.url;
         sc.mediaType = vis.type;
