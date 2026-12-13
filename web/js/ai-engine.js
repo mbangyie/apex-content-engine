@@ -1,6 +1,6 @@
 // Unified AI Intelligence, Real Stock Video B-Roll Fetcher, Competitor Analyzer & Multi-Language Translator
 
-import { HIGH_RPM_NICHES, TARGET_MARKETS, analyzeAlgorithmScore, auditMonetizationCompliance, sanitizeProjectForMonetization } from './niches.js';
+import { HIGH_RPM_NICHES, TARGET_MARKETS, NARRATION_PERSONAS, analyzeAlgorithmScore, auditMonetizationCompliance, sanitizeProjectForMonetization } from './niches.js';
 import { DUBBING_LANGUAGES } from './audio-engine.js';
 
 // Hosts verified to send Access-Control-Allow-Origin: * directly to browsers (fast multi-threaded HTTP/2, never blocked by local single-thread bridge!)
@@ -120,11 +120,12 @@ export async function fetchOverseasTrends(keyword, marketCode = 'US') {
     const res = await fetch(`/api/trends?q=${encodeURIComponent(keyword)}&gl=${encodeURIComponent(gl)}&hl=${encodeURIComponent(hl)}`);
     if (res.ok) return await res.json();
   } catch {}
-  // Direct Browser JSONP Fallback (jalan di HP meski tanpa server backend)
+  // Direct Browser JSONP Fallback (jalan di HP meski tanpa server backend — Indonesia & Global!)
+  const isId = String(hl || '').toLowerCase().startsWith('id');
   const [ytBase, ytHow, ytWhy] = await Promise.all([
     fetchJsonpSuggest(keyword, gl, hl, 'yt'),
-    fetchJsonpSuggest(`how to ${keyword}`, gl, hl, 'yt'),
-    fetchJsonpSuggest(`why ${keyword}`, gl, hl, 'yt'),
+    fetchJsonpSuggest(isId ? `cara ${keyword}` : `how to ${keyword}`, gl, hl, 'yt'),
+    fetchJsonpSuggest(isId ? `kenapa ${keyword}` : `why ${keyword}`, gl, hl, 'yt'),
   ]);
   const all = Array.from(new Set([...ytBase, ...ytHow, ...ytWhy]));
   return { query: keyword, market: gl, language: hl, youtube: ytBase, howTo: ytHow, curiosity: ytWhy, vsCompare: [], web: [], breakingNews: [], breakoutTrends: [], all };
@@ -138,13 +139,18 @@ const HIGH_RPM_INTENT_WORDS = [
   'stock', 'invest', 'economy', 'recession', 'inflation', 'crypto', 'business', 'startup',
   'billion', 'million', 'career', 'job', 'psychology', 'brain', 'sleep', 'health', 'habit',
   'longevity', 'science', 'space', 'nasa', 'future', 'automation', 'wealth', 'bank', 'tax',
-  'apple', 'tesla', 'microsoft', 'amazon', 'meta', 'secret', 'rule', 'mistake', 'strategy'
+  'apple', 'tesla', 'microsoft', 'amazon', 'meta', 'secret', 'rule', 'mistake', 'strategy',
+  'funny', 'animation', 'story', 'kids', 'cartoon', 'viral',
+  'uang', 'gaji', 'investasi', 'saham', 'bisnis', 'umkm', 'usaha', 'teknologi', 'aplikasi',
+  'fakta', 'rahasia', 'ternyata', 'kenapa', 'cara', 'psikologi', 'otak', 'tidur', 'sehat',
+  'sejarah', 'misteri', 'unik', 'lucu', 'kocak', 'komedi', 'animasi', 'dongeng', 'anak',
+  'hewan', 'dinosaurus', 'cerita', 'indonesia', 'terbaru', 'hemat', 'kaya'
 ];
 
 export function scoreTrendOpportunities(trendData, nicheId, usedTopics = []) {
   const niche = HIGH_RPM_NICHES.find(n => n.id === nicheId) || HIGH_RPM_NICHES[0];
   const nicheTokens = new Set(
-    `${niche.name} ${niche.sampleTopics.join(' ')}`.toLowerCase().match(/[a-z0-9]{3,}/g) || []
+    `${niche.name} ${niche.nameId || ''} ${niche.sampleTopics.join(' ')} ${(niche.sampleTopicsId || []).join(' ')} ${(niche.seedKeywordsId || []).join(' ')}`.toLowerCase().match(/[a-z0-9]{3,}/g) || []
   );
   const usedSet = new Set((usedTopics || []).map(x => String(x || '').trim().toLowerCase()));
   const seen = new Set();
@@ -167,7 +173,7 @@ export function scoreTrendOpportunities(trendData, nicheId, usedTopics = []) {
     }
     score += Math.min(22, nicheHits * 7);
     score += Math.min(18, rpmHits * 5);
-    if (/\b(why|how|vs|truth|quietly|new|2026|2027|secret|mistake|changed|future)\b/i.test(title)) score += 10;
+    if (/\b(why|how|vs|truth|quietly|new|2026|2027|secret|mistake|changed|future|kenapa|cara|fakta|ternyata|rahasia|viral|lucu|kocak|animasi|dongeng|anak|terbaru|unik|bisnis|umkm)\b/i.test(title)) score += 10;
     if (/\d+/.test(title)) score += 6;
     if (title.length >= 24 && title.length <= 78) score += 6;
     // Penalize low-RPM pure sports/celebrity gossip unless it overlaps niche
@@ -216,24 +222,34 @@ export function scoreTrendOpportunities(trendData, nicheId, usedTopics = []) {
   return ranked.sort((a, b) => b.score - a.score);
 }
 
-export async function transformTrendIntoViralAngle(rawTrend, nicheId, marketCode, newsContext, settings) {
+export async function transformTrendIntoViralAngle(rawTrend, nicheId, marketCode, newsContext, settings, personaId = 'auto-best') {
   const niche = HIGH_RPM_NICHES.find(n => n.id === nicheId) || HIGH_RPM_NICHES[0];
   const market = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
+  const isId = market.lang === 'id';
+  const resolvedPersonaId = (!personaId || personaId === 'auto-best') ? (niche.defaultPersona || 'sharp-docu') : personaId;
+  const persona = NARRATION_PERSONAS.find(p => p.id === resolvedPersonaId) || NARRATION_PERSONAS[1];
   const cleanTrend = String(rawTrend || '').trim();
   if (!cleanTrend) return { viralTopic: cleanTrend, angleReason: '' };
+
+  const langInstruction = isId
+    ? 'Keep title 40-66 characters in natural, high-CTR conversational Bahasa Indonesia (NEVER stiff translation!).'
+    : 'Keep title 42-64 characters, crisp conversational US English.';
+  const kidsGuard = niche.defaultMadeForKids
+    ? '\n- STRICTLY CHILD-SAFE (COPPA): Warm, cheerful, educational/magical framing only — zero scary/violent/adult themes.'
+    : '';
 
   try {
     const aiAngle = await callLLM(
       settings,
-      `You are a viral YouTube packaging strategist for ${market.name} (${niche.name}).
-Transform a raw breaking news headline or search trend into ONE irresistible, 100% YouTube Policy-Safe & AdSense Green-Icon video angle that attracts curious global viewers.
+      `You are a viral YouTube packaging strategist for ${market.name} (${isId ? (niche.nameId || niche.name) : niche.name}) using persona "${persona.shortTag}".
+Transform a raw breaking news headline or search trend into ONE irresistible, 100% YouTube Policy-Safe & AdSense Green-Icon video angle engineered for fast monetization growth.
 RULES:
-- NEVER copy dry newspaper headlines verbatim; reframe around human impact, hidden mechanism, or counter-intuitive insight.
-- ZERO clickbait lies ("watch before deleted", "banned"), ZERO medical/financial scam claims, ZERO violence triggers.
-- Keep title 42-64 characters, crisp conversational US English.`,
+- NEVER copy dry newspaper headlines verbatim; reframe around human impact, curiosity, humor, or vivid storytelling matching "${persona.shortTag}".
+- ZERO clickbait lies ("watch before deleted", "tonton sebelum dihapus", "banned"), ZERO gambling/medical/financial scam claims, ZERO violence triggers.${kidsGuard}
+- ${langInstruction}`,
       `Raw Trend: "${cleanTrend}"
 Related Headlines: ${(newsContext || []).slice(0, 4).map(n => n.title).join(' | ') || 'None'}
-Return JSON: { "viralTopic": "Punchy high-CTR policy-safe English video topic (42-64 chars)", "hookConcept": "1 sentence explaining the curiosity gap for the first 3 seconds", "whyItAttractsViewers": "Short Indonesian summary (1 sentence) why this angle wins clicks" }`
+Return JSON: { "viralTopic": "Punchy high-CTR policy-safe ${isId ? 'Indonesian' : 'English'} video topic (40-65 chars)", "hookConcept": "1 sentence explaining the curiosity gap for the first 3 seconds", "whyItAttractsViewers": "Short Indonesian summary (1 sentence) why this angle wins clicks" }`
     );
     if (aiAngle?.viralTopic && aiAngle.viralTopic.length >= 16) {
       return {
@@ -270,13 +286,14 @@ export async function aiPolishNarrativeForPolicyAndRetention(project, settings) 
           narration: s.narration,
         })),
       };
+      const isIdProj = project.language === 'id' || project.marketCode === 'ID';
       const fixed = await callLLM(
         settings,
         `You are YouTube's top Policy Compliance Editor & Retention Script Doctor (2026 YPP Authentic Content & AdSense Green-Icon standard).
 Polish the title, pinnedComment, and scene narrations so they:
-1. Are 100% Advertiser-Friendly (ZERO violence/self-harm/scam/guaranteed-money/medical-miracle/clickbait triggers).
-2. Contain ZERO generic AI clichés ("In today's fast-paced world", "Let's dive in", "Delve into", "Game-changer", "In this video we will").
-3. Have a magnetic 0-3 second Hook in Scene 0, an escalating open-loop bridge in mid-scenes, and clean natural spoken English (NO markdown *, #, or [brackets]).
+1. Are 100% Advertiser-Friendly (ZERO violence/self-harm/gambling/scam/guaranteed-money/medical-miracle/clickbait triggers, and 100% child-safe if kids content).
+2. Contain ZERO generic AI clichés ("In today's fast-paced world", "Let's dive in", "Delve into", "Di era digital yang serba cepat", "Mari kita selami lebih dalam", "Tanpa basa-basi lagi").
+3. Have a magnetic 0-3 second Hook in Scene 0, an escalating open-loop bridge in mid-scenes, and clean natural spoken ${isIdProj ? 'Bahasa Indonesia (luwes & menarik)' : 'English'} (NO markdown *, #, or [brackets]).
 Keep the EXACT same scene count and array order.`,
         `Issues detected:\n- ${issues.join('\n- ')}\n\nCurrent script JSON:\n${JSON.stringify(payload)}\n\nReturn JSON with exact keys: { "selectedTitle": "string", "pinnedComment": "string", "scenes": [{ "idx": 0, "headline": "2-4 WORDS CAPS", "narration": "clean spoken English" }] }`
       );
@@ -505,13 +522,128 @@ const CREATIVE_ANGLES = [
 ];
 
 // High-Craft Smart Local Content Architect (3 Rotating Script Frameworks — Never Repeats!)
-function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCount }) {
+function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCount, personaId = 'auto-best', madeForKids = false }) {
   const niche = HIGH_RPM_NICHES.find(n => n.id === nicheId) || HIGH_RPM_NICHES[0];
   const market = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
-  const cleanTopic = (topic || niche.sampleTopics[0]).trim();
+  const isId = market.lang === 'id';
+  const defaultSample = isId ? (niche.sampleTopicsId?.[0] || niche.sampleTopics[0]) : niche.sampleTopics[0];
+  const cleanTopic = (topic || defaultSample).trim();
   const count = Math.max(4, Math.min(14, Number(sceneCount) || 6));
+  const visualStyle = (niche.visualStyle === 'animation-3d' || personaId === 'cinematic-anim' || personaId === 'kids-magical')
+    ? 'animation-3d'
+    : 'cinematic';
+  const isAnim = visualStyle === 'animation-3d';
 
   const motions = ['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'zoom-in', 'pan-right'];
+
+  if (isId) {
+    const idKidsRoles = [
+      { label: '01 • PEMBUKA CERIA', headline: 'PETUALANGAN DIMULAI', narration: `Pernah kepikiran nggak, seperti apa serunya kisah tentang ${cleanTopic}? Yuk kita lihat keajaibannya bersama-sama!`, visualPrompt: `charming 3D Pixar animated scene of a cheerful curious animal explorer smiling in a bright magical sunlit meadow, vibrant pastel colors, soft warm glow`, stockKeyword: `cute animal nature sunshine` },
+      { label: '02 • KEJUTAN LUCU', headline: 'ADA HAL AJAIB!', narration: `Suatu pagi yang cerah, sesuatu yang sangat unik terjadi di sekitar ${cleanTopic}. Semua teman di hutan kecil ikut penasaran dan mendekat!`, visualPrompt: `adorable 3D cartoon forest friends gathering curiously around a glowing golden flower in a cheerful storybook village, Pixar style lighting`, stockKeyword: `forest flowers morning sunlight` },
+      { label: '03 • TEBAK YUK', headline: 'COBA TEBAK!', narration: `Tiba-tiba muncul tantangan kecil yang butuh kecerdikan! Coba tebak, bagaimana cara mereka menyelesaikan masalah ini dengan gembira?`, visualPrompt: `cute 3D animated little hero thinking brightly with sparkles in a colorful whimsical garden, Disney Pixar animation quality`, stockKeyword: `colorful garden rainbow sky` },
+      { label: '04 • KERJA SAMA', headline: 'HEBAT BERSAMA', narration: `Ternyata saat semua saling membantu tanpa menyerah, hal yang tadinya sulit jadi terasa sangat mudah dan menyenangkan!`, visualPrompt: `heartwarming 3D Pixar style scene of happy cute cartoon animals working together building a cozy colorful bridge over a sparkling stream`, stockKeyword: `sparkling stream sunny forest` },
+      { label: '05 • HASIL INDAH', headline: 'BERHASIL HOREE!', narration: `Horee! Berkat kesabaran dan hati yang baik, petualangan ${cleanTopic} berakhir dengan kejutan indah yang bikin semua tersenyum lebar.`, visualPrompt: `joyful 3D animated celebration under a bright rainbow sky with floating colorful balloons and smiling storybook characters, Pixar lighting`, stockKeyword: `rainbow sky happy clouds` },
+      { label: '06 • PESAN BAIK', headline: 'PELAJARAN HARI INI', narration: `Ingat ya teman-teman, kebaikan kecil dan rasa ingin tahu selalu membawa keajaiban besar! Sampai jumpa di cerita seru berikutnya!`, visualPrompt: `cozy golden sunset 3D animation frame of cheerful cartoon friends waving warmly toward the camera from a hilltop, storybook magic`, stockKeyword: `golden sunset meadow hills` },
+    ];
+    const idComedyRoles = [
+      { label: '01 • RELATE BANGET', headline: 'INI GUE BANGET', narration: `Jujur saja, kenapa setiap kali berurusan dengan ${cleanTopic}, rencana kita yang tadinya keren banget malah sering berakhir di luar dugaan?`, visualPrompt: `expressive candid shot of a young person staring hilariously confused at a smartphone in a cozy room, warm comedy cinema lighting`, stockKeyword: `person surprised phone comedy` },
+      { label: '02 • EKSPETASI', headline: 'EKSPEKTASI TINGGI', narration: `Di kepala, semuanya kelihatan rapi dan penuh percaya diri. Rasanya tinggal satu langkah lagi langsung jadi orang paling produktif sedunia!`, visualPrompt: `confident smiling person sketching grand plans on a desk with coffee cup, bright crisp modern comedy film look`, stockKeyword: `person confident laptop coffee` },
+      { label: '03 • REALITA KOCAK', headline: 'TAPI REALITANYA...', narration: `Tapi tunggu dulu—baru lima menit berjalan, fokus mendadak buyar dan hal-hal receh soal ${cleanTopic} justru muncul beruntun tanpa ampun.`, visualPrompt: `funny relatable shot of a distracted person surrounded by sticky notes looking dramatically at a clock, vibrant natural lighting`, stockKeyword: `person distracted office desk` },
+      { label: '04 • PLOT TWIST', headline: 'NAH INI LUCUNYA', narration: `Lucunya lagi, semakin keras kita mencoba terlihat tenang, semakin aneh keputusan spontan yang kita ambil detik berikutnya!`, visualPrompt: `candid humorous reaction of friends laughing together at a cafe table over a phone screen, warm documentary film grain`, stockKeyword: `friends laughing cafe phone` },
+      { label: '05 • FAKTA NYATA', headline: 'TERNYATA NORMAL', narration: `Kabar baiknya, hampir semua orang pernah mengalami drama kocak ${cleanTopic} yang sama persis—jadi kamu jelas nggak sendirian.`, visualPrompt: `cheerful crowd walking happily in a lively sunlit city street, warm upbeat cinematography`, stockKeyword: `happy people walking street` },
+      { label: '06 • PANCING KOMEN', headline: 'PERNAH GINI JUGA?', narration: `Ngaku deh di kolom komentar, bagian mana yang paling mirip sama kejadianmu minggu ini? Kirim juga ke temanmu yang persis kayak gini!`, visualPrompt: `smiling energetic host gesturing playfully toward camera in a bright modern studio, crisp cinema bokeh`, stockKeyword: `person smiling talking camera` },
+    ];
+    const idSharpRoles = [
+      { label: '01 • HOOK 3 DETIK', headline: 'FAKTA TERSEMBUNYI', narration: `Coba perhatikan baik-baik soal ${cleanTopic}. Kebanyakan orang mengira sudah paham polanya, padahal angka sebenarnya di tahun 2026 justru berbalik arah.`, visualPrompt: isAnim ? `cinematic 3D Pixar animated wide shot of a thoughtful character standing before a glowing futuristic city skyline at dusk, dramatic warm rim light` : `close-up photorealistic 35mm documentary shot of a focused entrepreneur examining live charts on a laptop in a sunlit studio`, stockKeyword: `person focused laptop analytics` },
+      { label: '02 • JEBAKAN UMUM', headline: 'KESALAHAN FATAL', narration: `Di sinilah sembilan puluh persen orang kehilangan waktu berbulan-bulan. Mereka masih memakai cara lama sementara aturan mainnya sudah berubah diam-diam.`, visualPrompt: isAnim ? `stylized 3D animated street full of hurried characters moving past a glowing golden signpost, atmospheric cinematic lighting` : `wide establishing documentary shot of busy city commuters crossing a modern downtown intersection at golden hour`, stockKeyword: `city commuters walking street` },
+      { label: '03 • OPEN LOOP', headline: 'TAPI TUNGGU DULU', narration: `Tapi tunggu dulu, di sinilah bagian menariknya. Mereka yang berhasil melesat lewat ${cleanTopic} ternyata bukan yang paling lama bekerja, melainkan yang paham mekanismenya.`, visualPrompt: isAnim ? `magical 3D animated workshop where a clever inventor illuminates a holographic blueprint, rich Pixar studio lighting` : `medium Netflix documentary shot of two strategists comparing data on a glass table in a bright modern office`, stockKeyword: `team discussing strategy office` },
+      { label: '04 • MEKANISME NYATA', headline: 'POLA PEMENANG', narration: `Kuncinya ada pada sistem yang bisa diulang: fokus pada satu langkah paling berdampak, ukur respon penonton secara nyata, lalu gandakan yang terbukti berhasil.`, visualPrompt: isAnim ? `vibrant 3D animated clockwork gears turning smoothly with glowing golden sparks in a cozy studio` : `over-the-shoulder cinema shot of a creator editing swiftly on a glowing monitor in a warm modern workspace`, stockKeyword: `creator working computer studio` },
+      { label: '05 • DAMPAK BESAR', headline: 'EFEK BOLA SALJU', narration: `Begitu fondasi pertama berjalan rapi, dampak dari ${cleanTopic} akan menumpuk seperti bola salju setiap minggu dan jauh melampaui cara biasa.`, visualPrompt: isAnim ? `breathtaking 3D animated sunrise over glowing mountains and a peaceful futuristic valley, Studio Ghibli meets Pixar mood` : `aerial sunset timelapse over gleaming modern skyscrapers reflecting golden sunlight`, stockKeyword: `city skyline sunset aerial` },
+      { label: '06 • PENUTUP TAJAM', headline: 'GILIRAN KAMU', narration: `Simpan video ini supaya bisa langsung kamu praktikkan hari ini, dan tulis di komentar sudut pandang mana yang paling membuka matamu!`, visualPrompt: isAnim ? `warm inspiring 3D animated portrait of a smiling hero looking confidently toward the sunrise horizon` : `warm close-up portrait of a charismatic creator speaking into a studio microphone with soft cinematic rim light`, stockKeyword: `creator talking podcast studio` },
+    ];
+    const pickedIdRoles = (madeForKids || niche.id === 'kids-edutainment' || personaId === 'kids-magical')
+      ? idKidsRoles
+      : ((niche.id === 'comedy-relatable' || personaId === 'comedy-twist') ? idComedyRoles : idSharpRoles);
+
+    const scenes = [];
+    for (let i = 0; i < count; i++) {
+      const base = pickedIdRoles[i % pickedIdRoles.length];
+      const words = base.narration.split(/\s+/).length;
+      scenes.push({
+        id: `scene_${Date.now()}_${i + 1}`,
+        label: i < pickedIdRoles.length ? base.label : `0${i + 1} • BAGIAN ${i + 1}`,
+        headline: base.headline,
+        narration: base.narration,
+        visualPrompt: base.visualPrompt,
+        stockKeyword: base.stockKeyword,
+        stockQueries: [base.stockKeyword, 'indonesia modern lifestyle', 'jakarta skyline sunset'],
+        visualStyle,
+        marketCode: market.code,
+        motion: motions[i % motions.length],
+        accentColor: niche.palette[(i % 2) + 1] || '#06b6d4',
+        duration: Math.max(4, Math.round((words / 2.5) * 10) / 10),
+        mediaUrl: '',
+        mediaType: 'procedural',
+        audioUrl: '',
+        audioDuration: 0,
+        includeInShorts: i === 0 || i === 2 || i === 4 || i === count - 1,
+      });
+    }
+
+    let cur = 0;
+    const chapters = scenes.map(s => {
+      const mm = String(Math.floor(cur / 60)).padStart(2, '0');
+      const ss = String(Math.floor(cur % 60)).padStart(2, '0');
+      cur += s.duration;
+      return `${mm}:${ss} - ${s.headline}`;
+    });
+    const titles = [
+      { text: `Ternyata Ini Fakta di Balik ${cleanTopic} yang Jarang Dibahas`, ctrScore: 93 },
+      { text: `Kenapa ${cleanTopic} Jadi Kunci Besar di Tahun 2026`, ctrScore: 90 },
+      { text: `Jangan Lewatkan Pola ${cleanTopic} Ini Sebelum Terlambat`, ctrScore: 88 },
+    ];
+    const tags = [cleanTopic.toLowerCase(), (niche.nameId || niche.name).toLowerCase(), 'indonesia viral 2026', 'fakta menarik', 'konten edukasi', 'shorts indonesia', 'youtube indonesia'];
+    const description = [
+      titles[0].text,
+      '',
+      `Dalam video ini kita mengupas tuntas ${cleanTopic} dengan bahasa yang ringan, data jelas, dan langsung bisa dipahami.`,
+      '',
+      `⏱️ TIMESTAMPS / CHAPTERS:`,
+      ...chapters,
+      '',
+      `💡 RINGKASAN UTAMA:`,
+      `• Fakta inti yang paling sering terlewat oleh banyak orang`,
+      `• Penjelasan sederhana agar langsung paham dalam hitungan menit`,
+      `• Cocok untuk ditonton sampai selesai dan dibagikan ke teman`,
+      '',
+      `#${cleanTopic.replace(/[^a-zA-Z0-9]/g, '').slice(0, 22)} #Indonesia #Viral2026 #Shorts`,
+    ].join('\n');
+    const idSeo = {
+      titles,
+      selectedTitle: titles[0].text,
+      description,
+      tags,
+      hashtags: [`#${cleanTopic.replace(/[^a-zA-Z0-9]/g, '').slice(0, 20)}`, '#FaktaUnik', '#Shorts', '#ViralIndonesia'],
+      pinnedComment: (madeForKids || niche.defaultMadeForKids) ? '' : `Menurutmu bagian mana dari "${cleanTopic}" yang paling mengejutkan? Tulis pendapatmu di bawah ya! 👇`,
+      shortsCaption: `Ternyata begini fakta sebenarnya soal ${cleanTopic} 🤯 Wajib simpan! #shorts #indonesia`,
+      thumbnailHeadline: cleanTopic.split(' ').slice(0, 4).join(' ').toUpperCase(),
+      thumbnailSubtext: (madeForKids || niche.id === 'kids-edutainment') ? 'SERU & CERIA' : 'JARANG DIBAHAS',
+      thumbnailBadge: (madeForKids || niche.id === 'kids-edutainment') ? 'CERITA ANAK' : 'FAKTA 2026',
+    };
+    return {
+      source: 'APEX Smart Local Engine (Indonesia)',
+      algorithmAudit: analyzeAlgorithmScore({ topic: cleanTopic, scenes, seo: idSeo, madeForKids, nicheId }),
+      strategy: {
+        targetAudience: `${market.name} — Penonton Indonesia aktif & cepat viral`,
+        hookPsychology: niche.hookFormula,
+        pacingRule: format === '9:16' ? 'Potong visual tiap 3-5 detik + subtitle pop dinamis' : 'Pergantian adegan tiap 5-8 detik untuk retensi maksimal',
+        monetizationAngle: niche.monetization.join(' + '),
+      },
+      scenes,
+      seo: idSeo,
+    };
+  }
+
   const variants = [
     [
       { label: '01 • OPENING HOOK', headline: 'THE REALITY CHECK', narration: `Look closely at ${cleanTopic}. Most people assume they already understand how it works, until they see the numbers behind what is actually happening in 2026.`, visualPrompt: `extreme close-up photorealistic 35mm documentary shot of a surprised founder reviewing analytics on a laptop in a sunlit New York loft`, stockKeyword: `person surprised laptop office` },
@@ -649,14 +781,22 @@ function buildSmartLocalBlueprint({ topic, nicheId, marketCode, format, sceneCou
 }
 
 export async function generateFullContentBlueprint(params, settings) {
-  const { topic, nicheId, marketCode, format, sceneCount, tone, newsContext = [], topWinners = [] } = params;
+  const { topic, nicheId, marketCode, format, sceneCount, tone, personaId = 'auto-best', madeForKids = false, newsContext = [], topWinners = [] } = params;
   const niche = HIGH_RPM_NICHES.find(n => n.id === nicheId) || HIGH_RPM_NICHES[0];
   const market = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
+  const isId = market.lang === 'id';
+  const resolvedPersonaId = (!personaId || personaId === 'auto-best') ? (niche.defaultPersona || 'sharp-docu') : personaId;
+  const persona = NARRATION_PERSONAS.find(p => p.id === resolvedPersonaId) || NARRATION_PERSONAS[1];
+  const isKidsContent = !!(madeForKids || niche.id === 'kids-edutainment' || resolvedPersonaId === 'kids-magical');
+  const visualStyle = (niche.visualStyle === 'animation-3d' || resolvedPersonaId === 'cinematic-anim' || resolvedPersonaId === 'kids-magical')
+    ? 'animation-3d'
+    : 'cinematic';
   const count = Math.max(4, Math.min(18, Number(sceneCount) || 6));
   const isMidRollDeep = count >= 12;
+  const spokenLang = isId ? 'natural conversational Bahasa Indonesia (luwes, tajam, tidak kaku seperti terjemahan)' : 'natural conversational US English';
   const wordRule = isMidRollDeep
-    ? 'Rich documentary narration (55-85 words per scene so the full video builds strong 5-8+ minute Watch Time for YouTube Mid-Roll AdSense, conversational English, no stage directions)'
-    : 'Tight, natural spoken human voiceover (16-28 words = ideal 5-9 second high-retention viral beat, conversational English, no stage directions)';
+    ? `Rich storytelling narration (55-85 words per scene so the full video builds strong 5-8+ minute Watch Time for YouTube Mid-Roll AdSense, ${spokenLang}, no stage directions)`
+    : `Tight, natural spoken human voiceover (16-28 words = ideal 5-9 second high-retention viral beat, ${spokenLang}, no stage directions)`;
 
   const angle = CREATIVE_ANGLES[Math.floor(Math.random() * CREATIVE_ANGLES.length)];
   const uniqueSeed = Math.floor(Math.random() * 100000);
@@ -664,28 +804,47 @@ export async function generateFullContentBlueprint(params, settings) {
     ? newsContext.slice(0, 6).map(n => `  • "${n.title}"${n.source ? ` (${n.source})` : ''}${n.summary ? ` — Fact: ${n.summary}` : ''}`).join('\n')
     : '';
   const liveNewsBlock = liveNewsLines
-    ? `\n- LIVE BREAKING NEWS & CURRENT DEVELOPMENTS (TODAY/THIS WEEK — Real-Time US News):\n${liveNewsLines}\n  INSTRUCTION: Weave 1–2 concrete, factual developments, numbers, or company names from these LIVE headlines naturally into your Hook and Proof scenes so viewers feel this video is razor-sharp, up-to-the-minute, and trustworthy.`
+    ? `\n- LIVE BREAKING NEWS & CURRENT DEVELOPMENTS (TODAY/THIS WEEK — ${market.name}):\n${liveNewsLines}\n  INSTRUCTION: Weave 1–2 concrete, factual developments, numbers, or real examples from these LIVE headlines naturally into your Hook and Proof scenes so viewers feel this video is fresh and trustworthy.`
     : '';
   const winnersBlock = Array.isArray(topWinners) && topWinners.length > 0
     ? `\n- PROVEN CHANNEL WINNERS (Highest views on this channel — emulate their curiosity & pacing): ${topWinners.join(' | ')}`
     : '';
 
-  const systemPrompt = `You are APEX, an elite international YouTube documentary director, retention scriptwriter, and monetization strategist targeting Tier-1 English-speaking audiences (${market.name}, high RPM).
-Your scripts MUST read like a top 0.1% Netflix/YouTube creator (MagnatesMedia, Johnny Harris, ColdFusion, Ali Abdaal): natural spoken rhythm, concrete real-world facts/numbers/stories, zero robotic phrasing, zero policy risk.
-CRITICAL 2026 YOUTUBE POLICY, RETENTION & VISUAL-DIRECTION RULES:
-1. 100% ADSENSE GREEN-ICON & YPP AUTHENTIC CONTENT SAFE: ZERO violence/self-harm triggers, ZERO "guaranteed money / get rich quick / cure disease / banned by government" claims, and ZERO robotic AI clichés ("In today's fast-paced world", "Let's dive in", "Delve into", "Game-changer", "In this video we will", "Stop scrolling right now"). Frame all finance/health/tech insights as original educational analysis.
-2. HIGH-RETENTION NARRATIVE ARC: Scene 1 (0–3s immediate paradox, concrete stat, or urgent question — zero intro greeting) -> Scene 2–3 (Escalating Proof + mid-video open-loop bridge like "but here is the quiet twist...") -> Scene 4–5 (Concrete Example & Mechanism) -> Final Scene (Memorable insight + debate-sparking question).
-3. CINEMATIC VISUAL DIVERSITY & MATCHING: Every scene MUST take place in a DISTINCT physical location with a DIFFERENT visible subject/action (NEVER repeat the same desk/city/office visual across scenes!). For EVERY scene, provide 3 concrete English video-search queries in "stockQueries" (1st: exact visible action, 2nd: broader real-life situation, 3rd: cinematic environment) so our Internet Video Hunter pulls varied, non-repetitive HD moving footage that visually matches the spoken words!
+  const personaDirective = isId ? persona.idDirective : persona.enDirective;
+  const visualPromptSpec = visualStyle === 'animation-3d'
+    ? 'ALWAYS IN ENGLISH: Vibrant 3D Pixar/Disney animated movie frame or charming Studio Ghibli storybook illustration featuring expressive animated characters in clear action, rich cinematic lighting, colorful cozy atmosphere, NO text, NO watermark'
+    : 'ALWAYS IN ENGLISH: Photorealistic 35mm documentary / cinematic shot featuring REAL PEOPLE in authentic action/emotion (or vivid real-world environment matching the exact sentence — AVOID empty abstract backgrounds), natural lighting, NO text';
+  const kidsRule = isKidsContent
+    ? '\n6. STRICT CHILD-SAFETY & COPPA COMPLIANCE: Every word and visual MUST be 100% cheerful, safe, uplifting, and suitable for children & families (ZERO scary monsters, ZERO violence, ZERO harsh words, ZERO dark adult themes).'
+    : '';
+  const langRule = isId
+    ? `LANGUAGE & REGIONAL VISUAL RULE (INDONESIA MODE):
+- Write ALL viewer-facing text (narration, headline, titles, description, tags, hashtags, pinnedComment, shortsCaption, thumbnailHeadline, thumbnailSubtext, thumbnailBadge) in 100% natural, engaging BAHASA INDONESIA!
+- CRITICAL EXCEPTION: Keep "visualPrompt", "stockKeyword", and "stockQueries" strictly in CONCRETE ENGLISH so our HD video & AI Cinema engine finds exact visual matches!
+- INDONESIAN / SOUTHEAST ASIAN VISUAL AUTHENTICITY: Whenever a scene depicts people, UMKM/small shops, cafes, offices, city streets, homes, salaries, or relatable everyday life in Indonesia, explicitly describe authentic Indonesian / Southeast Asian people and modern Indonesian environments (e.g. Jakarta skyline, cozy Indonesian coffee shop, Southeast Asian entrepreneur, tropical sunlit street) in "visualPrompt", and include Southeast Asian / Indonesia-friendly English terms in "stockQueries" where natural (while keeping pure science, space, deep ocean, world history, or 3D animation globally accurate).`
+    : `LANGUAGE RULE (GLOBAL MODE): Write ALL narration, titles, subtitles, descriptions, and visual queries in natural, punchy conversational international English.`;
+
+  const systemPrompt = `You are APEX, an elite multi-genre YouTube viral director, retention scriptwriter, and Fast-Monetization (YPP) strategist targeting ${market.name}.
+ACTIVE NARRATION PERSONA ("${persona.shortTag}"):
+${personaDirective}
+PACING STRUCTURE: ${persona.pacing}
+
+CRITICAL 2026 YOUTUBE FAST-MONETIZATION, RETENTION & VISUAL-DIRECTION RULES:
+1. 100% ADSENSE GREEN-ICON & YPP AUTHENTIC CONTENT SAFE: ZERO violence/self-harm triggers, ZERO gambling ("judol/slot"), ZERO "guaranteed money / cepat kaya instan / cure disease / obat ajaib / banned / tonton sebelum dihapus" claims, and ZERO robotic AI clichés ("In today's fast-paced world", "Let's dive in", "Delve into", "Di era digital yang serba cepat", "Mari kita selami lebih dalam", "Tanpa basa-basi lagi", "Di video kali ini kita akan membahas").
+2. HIGH-RETENTION NARRATIVE ARC: Scene 1 (0–3s instant hook matching the persona — zero stiff "welcome back" intro) -> Mid scenes (escalating curiosity + open-loop bridge so viewers never swipe away) -> Final Scene (memorable payoff + natural engagement cue).
+3. CINEMATIC VISUAL DIVERSITY & MATCHING: Every scene MUST take place in a DISTINCT physical location with a DIFFERENT visible subject/action (NEVER repeat the same visual across scenes!). Provide 3 concrete ENGLISH search queries in "stockQueries" for EVERY scene!
 4. CLEAN SPOKEN TEXT ONLY: Narration must contain ONLY clean spoken words (no **bold**, no #hashtags, no [music] cues).
-5. NEVER include fake placeholder URLs like [Insert Link] or duplicate timestamps in descriptions.`;
+5. NEVER include fake placeholder URLs like [Insert Link] or duplicate timestamps in descriptions.${kidsRule}
+${langRule}`;
 
   const userPrompt = `Create a 100% fresh, original production blueprint (Creative Seed #${uniqueSeed}):
 - Topic: "${topic}"
-- High-RPM Niche: "${niche.name}" (Est. RPM $${niche.rpmRange[0]}-$${niche.rpmRange[1]})
-- Required Storytelling Framework for THIS video: "${angle.name}" — ${angle.hookStyle}
-- Target Market: ${market.name} (Write ALL script narration, titles, subtitles, descriptions in natural, punchy conversational international English!)
+- Content Category / Niche: "${isId ? (niche.nameId || niche.name) : niche.name}"
+- Narration Character / Persona: "${persona.name}"
+- Visual Art Direction: ${visualStyle === 'animation-3d' ? '3D Pixar / Disney / Storybook Animation Style (Cohesive characters & vibrant colors!)' : 'High-Variety Internet HD Documentary & Cinema'}
+- Storytelling Angle: "${angle.name}" — ${angle.hookStyle}
+- Target Market: ${market.name}
 - Format: ${format === '9:16' ? 'Vertical Short-Form (Shorts/TikTok/Reels, punchy 35-55s)' : (isMidRollDeep ? 'Deep AdSense Mid-Roll Documentary (16:9 Long-Form + Shorts highlights)' : 'Horizontal YouTube Long-form + auto-repurposable Shorts highlights')}
-- Tone: ${tone || 'Cinematic natural documentary storytelling'}
 - Exact Number of Scenes: ${count}${liveNewsBlock}${winnersBlock}
 
 Return strictly valid JSON with this exact shape:
@@ -699,11 +858,11 @@ Return strictly valid JSON with this exact shape:
   "scenes": [
     {
       "label": "01 • VIRAL HOOK",
-      "headline": "SHORT 2-4 WORD ON-SCREEN TEXT",
+      "headline": "SHORT 2-4 WORD ON-SCREEN TEXT (${isId ? 'Bahasa Indonesia' : 'English'})",
       "narration": "${wordRule}",
-      "visualPrompt": "Photorealistic 35mm Netflix documentary shot featuring REAL PEOPLE in authentic action/emotion (e.g. entrepreneur, crowd, creator, reaction, real life environment — AVOID empty abstract backgrounds), natural lighting, no text",
-      "stockKeyword": "2-3 concrete English words for primary HD video search (e.g. 'person working laptop')",
-      "stockQueries": ["specific concrete action 2-3 words", "broader real-life scene 2-3 words", "cinematic environment 2 words"],
+      "visualPrompt": "${visualPromptSpec}",
+      "stockKeyword": "2-3 concrete ENGLISH words for primary HD video search",
+      "stockQueries": ["specific concrete ENGLISH action 2-3 words", "broader real-life ENGLISH scene 2-3 words", "cinematic ENGLISH environment 2 words"],
       "visualMood": "dramatic | focused | energetic | calm | futuristic | inspiring",
       "motion": "zoom-in | zoom-out | pan-left | pan-right",
       "includeInShorts": true
@@ -711,19 +870,19 @@ Return strictly valid JSON with this exact shape:
   ],
   "seo": {
     "titles": [
-      { "text": "High CTR viral title 1 (45-68 chars)", "ctrScore": 94 },
+      { "text": "High CTR viral title 1 (42-66 chars, ${isId ? 'Bahasa Indonesia' : 'English'})", "ctrScore": 94 },
       { "text": "High CTR viral title 2", "ctrScore": 91 },
       { "text": "High CTR viral title 3", "ctrScore": 89 }
     ],
     "selectedTitle": "Best title from above",
-    "description": "Clean SEO-optimized YouTube description with hook, 3 bullet key takeaways, educational disclaimer, and 4 hashtags. DO NOT include [Insert Link] placeholders and DO NOT include Timestamps (chapters are added automatically).",
+    "description": "Clean SEO-optimized YouTube description in ${isId ? 'Bahasa Indonesia' : 'English'} with hook, 3 bullet takeaways, and 4 hashtags. NO [Insert Link] placeholders and NO Timestamps.",
     "tags": ["tag1", "tag2", "tag3", "tag4", "tag5", "tag6", "tag7", "tag8"],
     "hashtags": ["#Tag1", "#Tag2", "#Tag3", "#Tag4"],
-    "pinnedComment": "Engaging question to boost comment velocity",
-    "shortsCaption": "Viral short-form caption with hashtags",
-    "thumbnailHeadline": "2-4 POWER WORDS ALL CAPS",
-    "thumbnailSubtext": "SHORT SHOCKING SUBTEXT",
-    "thumbnailBadge": "NEW / EXPOSED / TOP 1%"
+    "pinnedComment": "${isKidsContent ? '' : (isId ? 'Pertanyaan seru Bahasa Indonesia untuk memancing komentar penonton' : 'Engaging question to boost comment velocity')}",
+    "shortsCaption": "Viral short-form caption in ${isId ? 'Bahasa Indonesia' : 'English'} with hashtags",
+    "thumbnailHeadline": "2-4 POWER WORDS ALL CAPS (${isId ? 'Bahasa Indonesia' : 'English'})",
+    "thumbnailSubtext": "SHORT PUNCHY SUBTEXT (${isId ? 'Bahasa Indonesia' : 'English'})",
+    "thumbnailBadge": "${isKidsContent ? (isId ? 'CERITA ANAK' : 'KIDS STORY') : (isId ? 'VIRAL 2026 / FAKTA' : 'NEW / EXPOSED / TOP 1%')}"
   }
 }`;
 
@@ -744,6 +903,8 @@ Return strictly valid JSON with this exact shape:
           stockQueries: Array.isArray(s.stockQueries) && s.stockQueries.length > 0
             ? s.stockQueries.map(q => String(q || '').trim()).filter(Boolean).slice(0, 3)
             : [s.stockKeyword || topic.split(' ').slice(0, 3).join(' ')],
+          visualStyle,
+          marketCode: market.code,
           visualMood: s.visualMood || 'focused',
           motion: ['zoom-in', 'pan-right', 'zoom-out', 'pan-left'][idx % 4],
           accentColor: palette[(idx % 2) + 1] || '#06b6d4',
@@ -757,7 +918,7 @@ Return strictly valid JSON with this exact shape:
       });
 
       const seoObj = aiResult.seo || {};
-      const draftProj = { topic, scenes: normalizedScenes, seo: seoObj, monetizationShield: true, colorGrade: 'natural-cinema', filmGrain: true, channelHandle: '@ApexAIWealth' };
+      const draftProj = { topic, nicheId, marketCode, language: market.lang || 'en', madeForKids: isKidsContent, scenes: normalizedScenes, seo: seoObj, monetizationShield: true, colorGrade: 'natural-cinema', filmGrain: true, channelHandle: '@ApexAIWealth' };
       const preAlg = analyzeAlgorithmScore(draftProj);
       const preComp = auditMonetizationCompliance(draftProj);
 
@@ -865,6 +1026,15 @@ function base64ToBlobUrl(b64, mime = 'image/png') {
 }
 
 // Helper 1: Google Gemini Native Photorealistic Image Generation (Uses user's existing Gemini API Key!)
+function detectIndonesiaLocalContext(scene) {
+  if (!scene || scene.marketCode !== 'ID') return false;
+  const txt = `${scene.headline || ''} ${scene.narration || ''} ${scene.visualPrompt || ''} ${scene.stockKeyword || ''}`.toLowerCase();
+  // Keep space/deep-ocean/ancient-world/global-brand topics globally accurate unless local context appears
+  const isPureGlobalSci = /(nasa|europa|mars|planet|galaxy|dinosaur|glacier|antarctica|pyramids|roman empire|tokyo|new york|wall street|london|silicon valley)/i.test(txt);
+  if (isPureGlobalSci) return false;
+  return /(indonesia|jakarta|bandung|surabaya|bali|umkm|warung|minimarket|pasar|kopi|kedai|ojek|motor|gaji|rupiah|tabungan|kelas menengah|kantor|usaha|dagang|pelanggan|belanja|toko online|keluarga|teman|sekolah|kampus|jalan|kota|kocak|lucu|gue|kamu|kita|orang|manusia|entrepreneur|shop|cafe|office|street|people|business|startup|money|work)/i.test(txt);
+}
+
 async function generateGeminiNativeImage(scene, settings, aspectRatio = '16:9') {
   const apiKey = (settings?.aiApiKey || '').trim();
   if (!apiKey || settings?.aiProvider !== 'gemini') return null;
@@ -873,7 +1043,13 @@ async function generateGeminiNativeImage(scene, settings, aspectRatio = '16:9') 
   const orientationNote = aspectRatio === '9:16'
     ? 'vertical 9:16 portrait composition'
     : 'widescreen 16:9 horizontal cinema composition';
-  const promptText = `Generate a photorealistic 35mm documentary film photograph (${orientationNote}) depicting: ${scene.visualPrompt || scene.narration}. Natural lighting, authentic human expression, shallow depth of field, zero text, zero watermarks, zero logos.`;
+  const isAnimScene = scene.visualStyle === 'animation-3d';
+  const idLocalCue = !isAnimScene && detectIndonesiaLocalContext(scene)
+    ? ' Authentic Indonesian and Southeast Asian people and contemporary Indonesian environment, warm tropical natural lighting.'
+    : '';
+  const promptText = isAnimScene
+    ? `Generate a vibrant Pixar/Disney 3D animated movie still (${orientationNote}) depicting: ${scene.visualPrompt || scene.narration}. Expressive charming characters, rich colorful volumetric lighting, storybook cinema quality, zero text, zero watermarks, zero logos.`
+    : `Generate a photorealistic 35mm documentary film photograph (${orientationNote}) depicting: ${scene.visualPrompt || scene.narration}.${idLocalCue} Natural lighting, authentic human expression, shallow depth of field, zero text, zero watermarks, zero logos.`;
   const models = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
 
   for (const model of models) {
@@ -914,7 +1090,13 @@ async function generateNarrativeMatchedAiStill(scene, width, height, settings, a
 
   // Priority B: Free Pollinations Flux (single fast attempt with 503 circuit-breaker)
   if (Date.now() < pollinationsDownUntil) return null;
-  const richPrompt = `${scene.visualPrompt || scene.narration}, photorealistic 35mm documentary film still, real people natural expression, cinematic lighting, shallow depth of field, no text, no watermark`;
+  const isAnimScene = scene.visualStyle === 'animation-3d';
+  const idCue = !isAnimScene && detectIndonesiaLocalContext(scene)
+    ? ', authentic Indonesian Southeast Asian people and modern Indonesian setting, warm tropical sunlight'
+    : '';
+  const richPrompt = isAnimScene
+    ? `${scene.visualPrompt || scene.narration}, Pixar Disney 3D animated film still, charming expressive characters, vibrant colorful lighting, storybook art, no text, no watermark`
+    : `${scene.visualPrompt || scene.narration}${idCue}, photorealistic 35mm documentary film still, real people natural expression, cinematic lighting, shallow depth of field, no text, no watermark`;
   const encoded = encodeURIComponent(richPrompt.slice(0, 320));
   const seed = Math.floor(Math.random() * 999999);
   const url = `https://image.pollinations.ai/prompt/${encoded}?width=${width}&height=${height}&seed=${seed}&nologo=true&model=flux`;
@@ -1133,29 +1315,47 @@ function shuffleArray(arr) {
 
 function getBroadMovingVideoQueries(scene) {
   const ctx = `${scene.stockKeyword || ''} ${(scene.stockQueries || []).join(' ')} ${scene.headline || ''} ${scene.narration || ''}`.toLowerCase();
+  const isId = scene?.marketCode === 'ID';
   const domain = [];
-  if (/(ai|robot|machine|automat|humanoid|drone|future|chip|semiconductor|factory)/i.test(ctx)) {
+
+  if (/(ai|robot|machine|automat|humanoid|drone|future|chip|semiconductor|factory|teknologi|otomatis)/i.test(ctx)) {
     domain.push('robotics technology', 'factory automation robot', 'drone aerial flight', 'electronics microchip', 'autonomous vehicle', 'futuristic technology');
   }
-  if (/(code|software|laptop|hack|cyber|server|data|cloud|internet|digital|app|tech|screen|tool|agent)/i.test(ctx)) {
+  if (/(code|software|laptop|hack|cyber|server|data|cloud|internet|digital|app|tech|screen|tool|agent|aplikasi|hp|ponsel)/i.test(ctx)) {
     domain.push('computer typing', 'server room data', 'software coding laptop', 'modern office technology', 'smartphone screen', 'circuit board closeup');
   }
-  if (/(money|stock|wealth|finance|invest|market|bank|economy|dollar|billion|crypto|business|company|startup|job|work|salary|tax)/i.test(ctx)) {
-    domain.push('stock exchange trading', 'financial district skyline', 'business meeting office', 'shipping port cargo', 'bank architecture', 'downtown skyscrapers timelapse');
+  if (/(money|stock|wealth|finance|invest|market|bank|economy|dollar|billion|crypto|business|company|startup|job|work|salary|tax|uang|gaji|bisnis|umkm|usaha|warung|kopi|toko|dagang|tabungan|investasi)/i.test(ctx)) {
+    if (isId) {
+      domain.push('jakarta skyline timelapse', 'indonesia coffee shop barista', 'southeast asia market street', 'asian office team laptop', 'indonesia city skyline', 'shipping port cargo');
+    } else {
+      domain.push('stock exchange trading', 'financial district skyline', 'business meeting office', 'shipping port cargo', 'bank architecture', 'downtown skyscrapers timelapse');
+    }
   }
-  if (/(science|lab|medical|health|brain|dna|research|doctor|energy|climate|solar|wind|sleep|sugar|aging|longevity)/i.test(ctx)) {
+  if (/(science|lab|medical|health|brain|dna|research|doctor|energy|climate|solar|wind|sleep|sugar|aging|longevity|sains|otak|tidur|gula|sehat|tubuh)/i.test(ctx)) {
     domain.push('laboratory research', 'microscope cells biology', 'wind turbine renewable', 'solar panels aerial', 'hospital medical technology', 'human brain scan');
   }
-  if (/(space|nasa|rocket|mars|satellite|planet|earth|universe|launch|ocean|deep|ancient|mystery|history)/i.test(ctx)) {
-    domain.push('earth from space orbit', 'rocket launchpad', 'deep ocean underwater', 'observatory telescope stars', 'ancient ruins aerial', 'glacier ice landscape');
+  if (/(space|nasa|rocket|mars|satellite|planet|earth|universe|launch|ocean|deep|ancient|mystery|history|laut|sejarah|misteri|kuno|antariksa)/i.test(ctx)) {
+    domain.push('earth from space orbit', 'rocket launchpad', 'deep ocean underwater', 'observatory telescope stars', 'ancient ruins aerial', 'borobudur temple sunrise');
   }
-  if (/(city|traffic|street|crowd|people|society|news|world|global|night|urban|commute|train)/i.test(ctx)) {
-    domain.push('city traffic night timelapse', 'pedestrians crossing street', 'subway train station', 'tokyo new york skyline', 'highway lights night', 'airport terminal people');
+  if (/(city|traffic|street|crowd|people|society|news|world|global|night|urban|commute|train|kota|jalan|ramai|komedi|lucu|kocak|teman|keluarga|kafe)/i.test(ctx)) {
+    if (isId) {
+      domain.push('jakarta traffic night timelapse', 'indonesia city street', 'southeast asia cafe people', 'jakarta train station', 'indonesia sunset skyline', 'asian street market');
+    } else {
+      domain.push('city traffic night timelapse', 'pedestrians crossing street', 'subway train station', 'tokyo new york skyline', 'highway lights night', 'airport terminal people');
+    }
   }
-  if (/(mind|focus|habit|calm|stoic|nature|life|stress|quiet|ocean|forest|mountain|psychology|alone|silence)/i.test(ctx)) {
-    domain.push('ocean waves aerial', 'misty forest sunrise', 'mountain clouds timelapse', 'person walking sunset', 'rain window city', 'coffee shop working');
+  if (/(mind|focus|habit|calm|stoic|nature|life|stress|quiet|ocean|forest|mountain|psychology|alone|silence|psikologi|tenang|alam|hutan|gunung|pantai)/i.test(ctx)) {
+    if (isId) {
+      domain.push('bali rice terrace sunrise', 'indonesia tropical beach drone', 'java mountain clouds timelapse', 'tropical rainforest waterfall', 'ocean waves aerial', 'coffee shop working');
+    } else {
+      domain.push('ocean waves aerial', 'misty forest sunrise', 'mountain clouds timelapse', 'person walking sunset', 'rain window city', 'coffee shop working');
+    }
   }
-  const universal = shuffleArray([
+  const universal = shuffleArray(isId ? [
+    'jakarta skyline sunset', 'indonesia tropical coastline drone', 'sunrise horizon clouds',
+    'southeast asia city timelapse', 'workspace laptop desk', 'bali nature sunrise',
+    'train moving landscape', 'modern architecture aerial'
+  ] : [
     'modern architecture aerial', 'city highway timelapse', 'sunrise horizon clouds',
     'people walking downtown', 'workspace laptop desk', 'ocean coastline drone',
     'train moving landscape', 'bridge lights night'
@@ -1465,6 +1665,7 @@ export async function searchInternetVideoForScene(scene, aspectRatio = '16:9', i
 // Fetch Visual for a Scene — SEMANTICALLY RANKED MOVING VIDEO FIRST (Veo / Pexels / Pixabay / Smart Internet HD Video + Vision Check)!
 export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', options = {}) {
   const isLocalServer = !!options.isLocalServer;
+  if (options.marketCode && !scene.marketCode) scene.marketCode = options.marketCode;
   const saveInternetToLocalBroll = options.saveToLocalBroll === true && isLocalServer;
   const verifyWithVision = options.verifyWithVision === true;
   const mode = settings.visualProvider || 'internet-first';
@@ -1479,11 +1680,18 @@ export async function fetchSceneVisual(scene, settings, aspectRatio = '16:9', op
     if (internetVid) return { ...internetVid, warning: veoRes?.error || 'Veo fallback ke Video HD Internet' };
   }
 
-  if (mode === 'ai-only') {
+  // Untuk genre Animasi 3D & Dongeng Anak, prioritaskan AI Cinema bergaya Pixar/Storybook agar visual serasi & memikat!
+  const preferAnimationAi = scene.visualStyle === 'animation-3d' && mode !== 'broll-first' && mode !== 'veo';
+  if (mode === 'ai-only' || preferAnimationAi) {
     const aiStillOnly = await generateNarrativeMatchedAiStill(scene, width, height, settings, aspectRatio);
-    if (aiStillOnly) return aiStillOnly;
-    const curatedOnly = await fetchVerifiedDocumentaryPhoto(scene, width, height);
-    if (curatedOnly) return curatedOnly;
+    if (aiStillOnly) {
+      if (preferAnimationAi) aiStillOnly.sourceBadge = '🎬 3D ANIMASI AI';
+      return aiStillOnly;
+    }
+    if (mode === 'ai-only') {
+      const curatedOnly = await fetchVerifiedDocumentaryPhoto(scene, width, height);
+      if (curatedOnly) return curatedOnly;
+    }
   }
 
   const searchTerms = buildSmartSceneSearchQueries(scene).slice(0, 3);

@@ -2,6 +2,7 @@
 import {
   HIGH_RPM_NICHES,
   TARGET_MARKETS,
+  NARRATION_PERSONAS,
   analyzeAlgorithmScore,
   auditMonetizationCompliance,
   sanitizeProjectForMonetization,
@@ -261,8 +262,10 @@ function createDefaultProject() {
     name: 'Global High-RPM Project',
     topic: HIGH_RPM_NICHES[0].sampleTopics[0],
     nicheId: HIGH_RPM_NICHES[0].id,
-    marketCode: 'US',
-    language: 'en',
+    marketCode: 'ID',
+    language: 'id',
+    personaId: 'auto-best',
+    madeForKids: false,
     format: '16:9',
     sceneCount: 6,
     tone: 'Cinematic natural documentary storytelling with high suspense',
@@ -859,13 +862,60 @@ async function refreshYouTubeStatus() {
   }
 }
 
+function refreshMarketLocalizedUI() {
+  const marketCode = $('marketSelect')?.value || state.project.marketCode || 'ID';
+  const market = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
+  const isId = market.lang === 'id';
+  state.project.marketCode = market.code;
+  state.project.language = market.lang || 'en';
+
+  // Perbarui daftar Niche sesuai bahasa pasar aktif (Indonesia vs Global)
+  const prevNiche = $('nicheSelect')?.value || state.project.nicheId || HIGH_RPM_NICHES[0].id;
+  if ($('nicheSelect')) {
+    $('nicheSelect').innerHTML = HIGH_RPM_NICHES.map(n => {
+      const label = isId
+        ? `${n.nameId || n.name} (Viral ${n.viralSpeed}%)`
+        : `${n.name} ($${n.rpmRange[0]}-$${n.rpmRange[1]} RPM)`;
+      return `<option value="${n.id}">${label}</option>`;
+    }).join('');
+    $('nicheSelect').value = prevNiche;
+  }
+
+  if ($('btnQuickMarketID')) $('btnQuickMarketID').classList.toggle('active', isId);
+  if ($('btnQuickMarketUS')) $('btnQuickMarketUS').classList.toggle('active', !isId);
+  if ($('btnRobotAutoTrend')) {
+    $('btnRobotAutoTrend').textContent = isId ? '🔥 Auto Tren ID' : `🔥 Auto Tren ${market.code}`;
+  }
+  if ($('btnScanLiveTrendsQuick')) {
+    $('btnScanLiveTrendsQuick').textContent = isId ? '🔍 Tarik Tren Indonesia Live' : `🔍 Tarik Tren ${market.code} Live`;
+  }
+  if ($('topicInput')) {
+    $('topicInput').placeholder = isId
+      ? 'Contoh: 5 AI Gratis 2026 / Kisah Robot Kecil / Kejadian Lucu Otak Jam 2 Pagi...'
+      : 'Example: 7 Free AI Tools in 2026 / The Tiny Paper Boat / Fun Facts...';
+  }
+
+  // Muat ide cepat sesuai bahasa pasar aktif
+  renderQuickIdeas(HIGH_RPM_NICHES.flatMap(n => {
+    const list = (isId && Array.isArray(n.sampleTopicsId) && n.sampleTopicsId.length > 0)
+      ? n.sampleTopicsId
+      : n.sampleTopics;
+    return list.map(t => ({ topic: t, nicheId: n.id }));
+  }));
+}
+
 function populateDropdowns() {
-  $('nicheSelect').innerHTML = HIGH_RPM_NICHES.map(
-    n => `<option value="${n.id}">${n.name} ($${n.rpmRange[0]}-$${n.rpmRange[1]} RPM)</option>`
-  ).join('');
   $('marketSelect').innerHTML = TARGET_MARKETS.map(
     m => `<option value="${m.code}">${m.name}</option>`
   ).join('');
+  $('marketSelect').value = state.project.marketCode || 'ID';
+
+  if ($('personaSelect')) {
+    $('personaSelect').innerHTML = NARRATION_PERSONAS.map(
+      p => `<option value="${p.id}">${p.name}</option>`
+    ).join('');
+    $('personaSelect').value = state.project.personaId || 'auto-best';
+  }
   $('subtitleStyleSelect').innerHTML = CAPTION_STYLES.map(
     c => `<option value="${c.id}">${c.name}</option>`
   ).join('');
@@ -881,7 +931,7 @@ function populateDropdowns() {
     ).join('');
   }
 
-  renderQuickIdeas(HIGH_RPM_NICHES.flatMap(n => n.sampleTopics.map(t => ({ topic: t, nicheId: n.id }))));
+  refreshMarketLocalizedUI();
 }
 
 function renderQuickIdeas(items) {
@@ -920,10 +970,14 @@ function hydrateSettingsUI() {
 }
 
 function syncProjectInputs() {
-  state.project.name = $('projectTitleInput').value.trim() || 'Global High-RPM Project';
+  const mObj = TARGET_MARKETS.find(m => m.code === $('marketSelect').value) || TARGET_MARKETS[0];
+  state.project.name = $('projectTitleInput').value.trim() || (mObj.lang === 'id' ? 'Proyek Konten Viral ID' : 'Global High-RPM Project');
   state.project.topic = $('topicInput').value.trim();
   state.project.nicheId = $('nicheSelect').value;
-  state.project.marketCode = $('marketSelect').value;
+  state.project.marketCode = mObj.code;
+  state.project.language = mObj.lang || 'en';
+  if ($('personaSelect')) state.project.personaId = $('personaSelect').value || 'auto-best';
+  if ($('chkMadeForKids')) state.project.madeForKids = !!$('chkMadeForKids').checked;
   state.project.sceneCount = Number($('sceneCountSelect').value) || 6;
   state.project.subtitle.style = $('subtitleStyleSelect').value;
   state.project.renderQuality = $('renderQualitySelect').value;
@@ -959,14 +1013,18 @@ async function pickLiveViralTopicForNiche(transformAngle = true) {
   const usedList = loadUsedTopics();
   const used = new Set(usedList);
   const niche = HIGH_RPM_NICHES.find(n => n.id === $('nicheSelect').value) || HIGH_RPM_NICHES[0];
-  const marketCode = $('marketSelect').value || 'US';
-  const baseKeyword = niche.name.split(/[&,]/)[0].trim();
-  const seedVariants = [
-    `${baseKeyword} 2026`,
-    `best ${baseKeyword}`,
-    `how ${baseKeyword}`,
-    `why ${baseKeyword}`,
-  ];
+  const marketCode = $('marketSelect').value || 'ID';
+  const marketObj = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
+  const isId = marketObj.lang === 'id';
+  const personaId = $('personaSelect')?.value || state.project.personaId || 'auto-best';
+
+  let seedVariants;
+  if (isId && Array.isArray(niche.seedKeywordsId) && niche.seedKeywordsId.length > 0) {
+    seedVariants = niche.seedKeywordsId;
+  } else {
+    const baseKeyword = niche.name.replace(/^[^a-zA-Z0-9]+/, '').split(/[&,]/)[0].trim();
+    seedVariants = [`${baseKeyword} 2026`, `best ${baseKeyword}`, `how ${baseKeyword}`, `why ${baseKeyword}`];
+  }
   const chosenSeed = seedVariants[Math.floor(Math.random() * seedVariants.length)];
   try {
     const data = await fetchOverseasTrends(chosenSeed, marketCode);
@@ -975,13 +1033,12 @@ async function pickLiveViralTopicForNiche(transformAngle = true) {
 
     if (ranked.length > 0) {
       renderQuickIdeas(ranked.slice(0, 14));
-      // Pilih dari 3 tren dengan skor peluang RPM & viralitas tertinggi!
       const topPick = ranked[Math.floor(Math.random() * Math.min(3, ranked.length))];
       let finalTopic = topPick.topic;
       let angleReason = '';
 
       if (transformAngle && state.settings.aiApiKey?.trim()) {
-        const angled = await transformTrendIntoViralAngle(topPick.topic, niche.id, marketCode, newsList, state.settings);
+        const angled = await transformTrendIntoViralAngle(topPick.topic, niche.id, marketCode, newsList, state.settings, personaId);
         if (angled?.viralTopic) {
           finalTopic = angled.viralTopic;
           angleReason = angled.angleReason || '';
@@ -1000,9 +1057,13 @@ async function pickLiveViralTopicForNiche(transformAngle = true) {
     }
   } catch {}
 
-  const nicheFresh = niche.sampleTopics.filter(t => !used.has(t.trim().toLowerCase()));
-  const allSamples = HIGH_RPM_NICHES.flatMap(n => n.sampleTopics).filter(t => !used.has(t.trim().toLowerCase()));
-  const pool = nicheFresh.length > 0 ? nicheFresh : (allSamples.length > 0 ? allSamples : niche.sampleTopics);
+  const ownSamples = (isId && Array.isArray(niche.sampleTopicsId) && niche.sampleTopicsId.length > 0)
+    ? niche.sampleTopicsId
+    : niche.sampleTopics;
+  const nicheFresh = ownSamples.filter(t => !used.has(t.trim().toLowerCase()));
+  const allSamples = HIGH_RPM_NICHES.flatMap(n => (isId && n.sampleTopicsId?.length ? n.sampleTopicsId : n.sampleTopics))
+    .filter(t => !used.has(t.trim().toLowerCase()));
+  const pool = nicheFresh.length > 0 ? nicheFresh : (allSamples.length > 0 ? allSamples : ownSamples);
   return { topic: pool[Math.floor(Math.random() * pool.length)], newsContext: [], fromNews: false };
 }
 
@@ -1062,11 +1123,15 @@ async function runFullRobot(autoRenderAndUpload = true) {
       format: state.project.format,
       sceneCount: state.project.sceneCount,
       tone: state.project.tone,
+      personaId: state.project.personaId || 'auto-best',
+      madeForKids: !!state.project.madeForKids,
       newsContext: liveNewsContext,
       topWinners,
     }, state.settings);
 
-    state.project.language = 'en';
+    const activeMarketObj = TARGET_MARKETS.find(m => m.code === state.project.marketCode) || TARGET_MARKETS[0];
+    const activeLang = activeMarketObj.lang || 'en';
+    state.project.language = activeLang;
     state.project.source = blueprint.source;
     state.project.algorithmAudit = blueprint.algorithmAudit || null;
     if (blueprint.warning) toast(`⚠️ ${blueprint.warning}`);
@@ -1086,7 +1151,9 @@ async function runFullRobot(autoRenderAndUpload = true) {
     // STAGE 2 & 3: Parallel Voiceover + Realistic Visuals/B-Roll
     const scenes = state.project.scenes;
     const total = scenes.length;
-    const localBrollPool = await fetchLocalBrollClips();
+    const isIndonesiaMode = state.project.marketCode === 'ID';
+    // Mode Indonesia: otomatis kunci mati folder broll/ luar negeri di PC agar visual tidak tercampur stok Barat!
+    const localBrollPool = isIndonesiaMode ? [] : await fetchLocalBrollClips();
     setRobotStage('st-voice', 'running', `0/${total}`);
     setRobotStage('st-visual', 'running', `0/${total}`);
 
@@ -1099,7 +1166,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
 
     const voiceJob = runParallelPool(scenes, 1, async sc => {
       try {
-        const res = await synthesizeVoiceover(sc.narration, state.settings, 'en');
+        const res = await synthesizeVoiceover(sc.narration, state.settings, activeLang);
         sc.audioUrl = res.url;
         sc.audioDuration = res.duration;
         sc.duration = res.duration;
@@ -1114,7 +1181,10 @@ async function runFullRobot(autoRenderAndUpload = true) {
     let veoWarnShown = false;
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     const visMode = state.settings.visualProvider || 'internet-first';
-    const useHybridLocalFirst = visMode === 'broll-first';
+    const useHybridLocalFirst = visMode === 'broll-first' && !isIndonesiaMode;
+    if (visMode === 'broll-first' && isIndonesiaMode) {
+      toast('🇮🇩 Mode Indonesia: Stok broll/ luar negeri otomatis dinonaktifkan — memakai visual Internet & AI bernuansa Indonesia!');
+    }
     if (useHybridLocalFirst && isLocalServer && Object.keys(state.brollVisionIndex || {}).length === 0) {
       await loadBrollVisionIndex();
     }
@@ -1142,6 +1212,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
         // DEFAULT (INTERNET-FIRST PRO): Ambil 100% scene segar & bervariasi langsung dari Internet sesuai narasi!
         const vis = await fetchSceneVisual(sc, state.settings, state.project.format, {
           isLocalServer,
+          marketCode: state.project.marketCode,
           saveToLocalBroll: false, // Streaming cepat & tidak memenuhi folder broll/ dengan klip berulang
           verifyWithVision: wantVisionVerify,
         });
@@ -1271,6 +1342,7 @@ async function executeRender(mode, autoUploadIfStandalone = true) {
       videoFilename: filename,
       thumbnailFilename: thumbFilename,
       srtFilename,
+      madeForKids: !!state.project.madeForKids,
       stage: 'ready_to_upload',
     });
     // Persist binary Blobs into BOTH RAM & IndexedDB so Mobile OAuth Redirect / Reload NEVER loses rendered videos!
@@ -1432,18 +1504,20 @@ async function uploadQueueItemToYouTube(itemId) {
         throw new Error('File video tidak ditemukan di IndexedDB HP. Silakan klik Render ulang lalu Upload.');
       }
 
+      const uploadLang = item.language || (item.market === 'ID' ? 'id' : 'en');
+      const isItemKids = !!item.madeForKids;
       const snippet = {
         title: String(item.title || 'APEX Viral Video').slice(0, 100),
         description: String(item.description || ''),
         tags: Array.isArray(item.tags) ? item.tags.slice(0, 30) : [],
         categoryId: '22',
-        defaultLanguage: 'en',
-        defaultAudioLanguage: 'en',
+        defaultLanguage: uploadLang,
+        defaultAudioLanguage: uploadLang,
       };
       const statusObj = {
         privacyStatus: 'private',
         publishAt: publishIso,
-        selfDeclaredMadeForKids: false,
+        selfDeclaredMadeForKids: isItemKids,
       };
 
       // Step 1: Initialize Resumable Upload Session (Direct CORS first -> Netlify Function fallback)
@@ -1483,7 +1557,8 @@ async function uploadQueueItemToYouTube(itemId) {
             title: snippet.title,
             description: snippet.description,
             tags: snippet.tags,
-            language: 'en',
+            language: uploadLang,
+            madeForKids: isItemKids,
             publishAtIso: publishIso,
             categoryId: '22',
             mimeType: mediaPack.mimeType || 'video/webm',
@@ -1559,7 +1634,7 @@ async function uploadQueueItemToYouTube(itemId) {
           ).catch(() => {})
         );
       }
-      if (item.pinnedComment) {
+      if (item.pinnedComment && !isItemKids) {
         postTasks.push(
           fetchWithTimeout(
             'https://www.googleapis.com/youtube/v3/commentThreads?part=snippet',
@@ -1606,7 +1681,8 @@ async function uploadQueueItemToYouTube(itemId) {
           description: item.description || '',
           tags: item.tags || [],
           pinnedComment: item.pinnedComment || '',
-          language: item.language || 'en',
+          language: item.language || (item.market === 'ID' ? 'id' : 'en'),
+          madeForKids: !!item.madeForKids,
           publishAtIso: publishIso,
           categoryId: '22',
           cleanupAfterUpload: isAutoCleanupEnabled(),
@@ -1771,6 +1847,8 @@ function renderAllViews() {
   $('topicInput').value = state.project.topic;
   $('nicheSelect').value = state.project.nicheId;
   $('marketSelect').value = state.project.marketCode;
+  if ($('personaSelect')) $('personaSelect').value = state.project.personaId || 'auto-best';
+  if ($('chkMadeForKids')) $('chkMadeForKids').checked = !!state.project.madeForKids;
   $('sceneCountSelect').value = String(state.project.sceneCount);
   $('subtitleStyleSelect').value = state.project.subtitle.style;
   $('renderQualitySelect').value = state.project.renderQuality;
@@ -1889,7 +1967,7 @@ function renderCompactScenes() {
     btn.textContent = '⏳';
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
-    const vis = await fetchSceneVisual(state.project.scenes[idx], state.settings, state.project.format, { isLocalServer, saveToLocalBroll: false, verifyWithVision: wantVisionVerify });
+    const vis = await fetchSceneVisual(state.project.scenes[idx], state.settings, state.project.format, { isLocalServer, marketCode: state.project.marketCode, saveToLocalBroll: false, verifyWithVision: wantVisionVerify });
     if (vis.url) {
       state.project.scenes[idx].mediaUrl = vis.url;
       state.project.scenes[idx].mediaType = vis.type;
@@ -2082,7 +2160,8 @@ function bindAllEvents() {
   $('btnGeneratePreviewOnly').addEventListener('click', () => runFullRobot(false));
 
   $('btnRobotAutoTrend').addEventListener('click', async () => {
-    toast('🔍 Robot memindai Breaking News & Tren YouTube US...');
+    const mLbl = $('marketSelect').value === 'ID' ? 'Indonesia' : $('marketSelect').value;
+    toast(`🔍 Robot memindai Breaking News & Tren YouTube ${mLbl}...`);
     const picked = await pickLiveViralTopicForNiche();
     const topic = picked?.topic || '';
     state.project.topic = topic;
@@ -2098,14 +2177,59 @@ function bindAllEvents() {
   });
 
   $('btnScanLiveTrendsQuick').addEventListener('click', async () => {
-    toast('🔍 Menarik Breaking News & tren YouTube US...');
+    const mLbl = $('marketSelect').value === 'ID' ? 'Indonesia' : $('marketSelect').value;
+    toast(`🔍 Menarik Breaking News & tren YouTube ${mLbl}...`);
     await pickLiveViralTopicForNiche();
-    toast('✅ Daftar ide Breaking News (📰) & Tren US (⚡) diperbarui!');
+    toast(`✅ Daftar ide Breaking News (📰) & Tren ${mLbl} (⚡) diperbarui!`);
   });
 
+  const applyQuickMarket = code => {
+    $('marketSelect').value = code;
+    refreshMarketLocalizedUI();
+    renderVideoSummary();
+    toast(code === 'ID'
+      ? '🇮🇩 Mode Indonesia aktif: Skrip, Suara Narator, Tren Live, & Waktu Emas WIB otomatis menyesuaikan!'
+      : '🇺🇸 Mode Global High-RPM aktif: Skrip Bahasa Inggris, Tren US, & Waktu Emas New York aktif!');
+  };
+  if ($('btnQuickMarketID')) $('btnQuickMarketID').addEventListener('click', () => applyQuickMarket('ID'));
+  if ($('btnQuickMarketUS')) $('btnQuickMarketUS').addEventListener('click', () => applyQuickMarket('US'));
+
   $('projectTitleInput').addEventListener('input', e => { state.project.name = e.target.value; $('sidebarProjectName').textContent = e.target.value; });
-  $('nicheSelect').addEventListener('change', e => { state.project.nicheId = e.target.value; });
-  $('marketSelect').addEventListener('change', e => { state.project.marketCode = e.target.value; renderVideoSummary(); });
+  $('nicheSelect').addEventListener('change', e => {
+    state.project.nicheId = e.target.value;
+    const nObj = HIGH_RPM_NICHES.find(n => n.id === e.target.value);
+    if (nObj) {
+      state.project.madeForKids = !!nObj.defaultMadeForKids;
+      if ($('chkMadeForKids')) $('chkMadeForKids').checked = state.project.madeForKids;
+      if (nObj.defaultMadeForKids) {
+        toast('🧸 Mode Khusus Anak (COPPA) & Visual Animasi 3D diaktifkan otomatis agar 100% aman untuk anak!');
+      } else if (nObj.visualStyle === 'animation-3d') {
+        toast('🎬 Mode Animasi 3D Storytelling aktif (target semua umur — iklan penuh & kolom komentar tetap aktif)!');
+      }
+    }
+  });
+  $('marketSelect').addEventListener('change', () => {
+    refreshMarketLocalizedUI();
+    renderVideoSummary();
+  });
+  if ($('personaSelect')) {
+    $('personaSelect').addEventListener('change', e => {
+      state.project.personaId = e.target.value;
+      if (e.target.value === 'kids-magical' && $('chkMadeForKids')) {
+        $('chkMadeForKids').checked = true;
+        state.project.madeForKids = true;
+      }
+    });
+  }
+  if ($('chkMadeForKids')) {
+    $('chkMadeForKids').addEventListener('change', e => {
+      state.project.madeForKids = !!e.target.checked;
+      renderMonetizationCompliance();
+      toast(e.target.checked
+        ? '🧸 COPPA Khusus Anak AKTIF: Filter ramah anak ketat aktif & komentar otomatis disesuaikan.'
+        : '🌎 Target Umum / Semua Umur AKTIF: Iklan personalisasi penuh & Pinned Comment aktif.');
+    });
+  }
   $('subtitleStyleSelect').addEventListener('change', e => { state.project.subtitle.style = e.target.value; });
   if ($('robotVisualModeSelect')) {
     $('robotVisualModeSelect').addEventListener('change', e => {
@@ -2383,7 +2507,7 @@ function bindAllEvents() {
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
     await runParallelPool(state.project.scenes, 3, async (sc, i) => {
-      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, saveToLocalBroll: false, verifyWithVision: wantVisionVerify });
+      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, marketCode: state.project.marketCode, saveToLocalBroll: false, verifyWithVision: wantVisionVerify });
       if (vis.url) {
         sc.mediaUrl = vis.url;
         sc.mediaType = vis.type;
@@ -2577,6 +2701,11 @@ async function init() {
       }
     }
     // Seed pratinjau awal secara INSTAN (0ms lokal tanpa membakar kuota Gemini saat baru buka halaman!)
+    const initNiche = HIGH_RPM_NICHES.find(n => n.id === state.project.nicheId) || HIGH_RPM_NICHES[0];
+    if (state.project.marketCode === 'ID' && initNiche.sampleTopicsId?.[0]) {
+      state.project.topic = initNiche.sampleTopicsId[0];
+      state.project.name = state.project.topic.slice(0, 44);
+    }
     const bp = await generateFullContentBlueprint({
       topic: state.project.topic,
       nicheId: state.project.nicheId,
@@ -2584,6 +2713,8 @@ async function init() {
       format: '16:9',
       sceneCount: 6,
       tone: state.project.tone,
+      personaId: state.project.personaId || 'auto-best',
+      madeForKids: !!state.project.madeForKids,
     }, { ...state.settings, aiProvider: 'local' });
     state.project.source = state.settings.aiApiKey?.trim()
       ? `${(state.settings.aiProvider || 'gemini').toUpperCase()} Ready`

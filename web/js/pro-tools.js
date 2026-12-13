@@ -39,6 +39,11 @@ export const UPLOAD_STAGES = [
 // Strategy: publish 2–5 hours BEFORE the local evening viewing peak (19:00–22:00) so YouTube has time
 // to process HD, index and test the video before the audience arrives.
 export const GOLDEN_SLOTS_CONFIG = {
+  ID: { tz: 'Asia/Jakarta', abbrLocale: 'id-ID', slots: [
+    { h: 11, m: 30, tag: 'Jam Makan Siang Indonesia' },
+    { h: 16, m: 30, tag: 'Pulang Kerja & Sekolah ID' },
+    { h: 19, m: 30, tag: 'Prime Time Malam Indonesia' },
+  ] },
   US: { tz: 'America/New_York', abbrLocale: 'en-US', slots: [
     { h: 12, m: 0, tag: 'US Lunch Break' },
     { h: 15, m: 0, tag: 'US Pre-Evening Peak' },
@@ -240,7 +245,8 @@ export function addUploadReadyBundleToQueue(project, bundleInfo = {}) {
     pinnedComment: project.seo?.pinnedComment || '',
     viralScore: project.algorithmAudit?.overall || 0,
     market,
-    language: project.language || 'en',
+    language: project.language || (market === 'ID' ? 'id' : 'en'),
+    madeForKids: !!(bundleInfo.madeForKids ?? project.madeForKids),
     platform: bundleInfo.platform || (isShort ? 'YouTube Shorts (9:16)' : 'YouTube Long-Form (16:9)'),
     mode: bundleInfo.mode || 'full',
     folder: bundleInfo.folder || '',
