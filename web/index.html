@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="APEX Robot" />
-  <title>APEX Content Robot v5.5 PRO — Internet Cinema, Auto-Cleanup & Global Monetization</title>
+  <title>APEX Content Robot v6.0 PRO OMNI — Indonesia + Global • Animasi • Anak • Komedi • Cepat Monetisasi</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
@@ -24,7 +24,7 @@
         <div class="brand-logo">🤖</div>
         <div>
           <h1>APEX ROBOT</h1>
-          <span class="brand-sub">Broadcast Content Studio v5.5.2 PRO</span>
+          <span class="brand-sub">Omni-Genre Content Studio v6.0.1 PRO</span>
         </div>
       </div>
 
@@ -108,26 +108,36 @@
       <section class="tab-panel active" id="tab-robot">
         <div class="hero-card">
           <div class="hero-header">
-            <span class="eyebrow">APEX STUDIO v5.5 PRO • INTERNET-FIRST CINEMA • AUTO-CLEANUP • TIER-1 MONETIZATION</span>
-            <h2>Mesin Pembuat Konten Otomatis Target Dolar Luar Negeri</h2>
-            <p>Cukup 1 klik — robot otomatis meriset tren US/UK, menulis skrip retensi tinggi, merekam suara studio, memasang visual nyata (anti-slide kosong), mengaktifkan Filter YPP 100/100, merender video, hingga auto-upload ke YouTube tepat di Waktu Emas.</p>
+            <span class="eyebrow">APEX STUDIO v6.0 PRO OMNI • 🇮🇩 INDONESIA & 🌎 GLOBAL • 7 KARAKTER NARASI • AMAN YPP & COPPA</span>
+            <h2>Pabrik Konten Viral Otomatis — Siap Tempur Indonesia & Luar Negeri</h2>
+            <p>Cukup 1 klik — pilih target <strong>🇮🇩 Indonesia</strong> atau <strong>🇺🇸 Luar Negeri</strong>, tentukan genre (Bisnis, AI, Fakta Viral, Komedi Lucu, Animasi 3D, atau Dongeng Anak) + karakter narasi retensi tinggi. Robot otomatis riset tren live, menulis skrip aman YPP/COPPA, isi suara, cari visual internet/animasi, render, lalu auto-upload di Waktu Emas!</p>
+          </div>
+
+          <div class="market-switch-bar" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;align-items:center;">
+            <span style="font-size:12px;color:#94a3b8;font-weight:600;">⚡ Pilih Cepat Pasar:</span>
+            <button type="button" class="btn btn-sm market-quick-btn" id="btnQuickMarketID">🇮🇩 Mode Indonesia (Cepat Viral)</button>
+            <button type="button" class="btn btn-sm market-quick-btn" id="btnQuickMarketUS">🇺🇸 Mode US / Global (High-RPM)</button>
           </div>
 
           <div class="form-grid-4">
             <div class="field span-2">
-              <label>Topik Konten (Kosongkan atau klik "🔥 Auto Tren US" biar Robot yang pilihkan!)</label>
+              <label id="topicInputLabel">Topik Konten (Kosongkan atau klik "🔥 Auto Tren Live" biar Robot yang pilihkan!)</label>
               <div class="input-group">
-                <input type="text" id="topicInput" placeholder="Contoh: 7 Free AI Tools That Replace a $5,000/Month Team in 2026" />
-                <button class="btn btn-gold" id="btnRobotAutoTrend" title="Robot scan YouTube US live dan pilih topik viral otomatis">🔥 Auto Tren US</button>
+                <input type="text" id="topicInput" placeholder="Contoh: 5 AI Gratis 2026 / Kisah Robot Kecil / Fakta Unik..." />
+                <button class="btn btn-gold" id="btnRobotAutoTrend" title="Robot scan YouTube & Berita live lalu pilih topik viral otomatis">🔥 Auto Tren Live</button>
               </div>
             </div>
             <div class="field">
-              <label>Niche High-RPM ($12–$36)</label>
+              <label>Jenis / Genre Konten (10 Kategori)</label>
               <select id="nicheSelect"></select>
             </div>
             <div class="field">
-              <label>Target Negara (RPM Tinggi)</label>
+              <label>Target Negara & Bahasa</label>
               <select id="marketSelect"></select>
+            </div>
+            <div class="field span-2">
+              <label>Karakter Narasi Retensi Tinggi (Terbukti Cepat Monetisasi)</label>
+              <select id="personaSelect"></select>
             </div>
             <div class="field">
               <label>Output Video Otomatis</label>
@@ -166,10 +176,16 @@
           </div>
 
           <div class="quick-actions-row" style="margin-top:16px;justify-content:space-between;">
-            <label class="checkbox-pill" style="border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.12);">
-              <input type="checkbox" id="chkFullAutoRenderUpload" checked />
-              <span>🚀 <strong>Full Otomatis:</strong> Langsung Render + Auto-Upload ke YouTube Waktu Emas</span>
-            </label>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;">
+              <label class="checkbox-pill" style="border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.12);">
+                <input type="checkbox" id="chkFullAutoRenderUpload" checked />
+                <span>🚀 <strong>Full Otomatis:</strong> Langsung Render + Auto-Upload Waktu Emas</span>
+              </label>
+              <label class="checkbox-pill" id="kidsModePill" style="border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.10);" title="Aktifkan hanya jika target utama adalah anak-anak (COPPA). Untuk Animasi/Komedi semua umur, biarkan tidak dicentang agar iklan & komentar tetap penuh.">
+                <input type="checkbox" id="chkMadeForKids" />
+                <span>🧸 <strong>Khusus Anak (COPPA)</strong></span>
+              </label>
+            </div>
             <div class="btn-row">
               <button class="btn btn-secondary" id="btnGeneratePreviewOnly">📝 Buat & Review Dulu (Tanpa Upload)</button>
               <button class="btn btn-primary btn-lg" id="btnRunRobotHero">⚡ JALANKAN ROBOT AUTOPILOT</button>
@@ -198,10 +214,10 @@
           <div class="card">
             <div class="card-header spread">
               <div>
-                <h3>🔥 Ide High-RPM Siap Eksekusi (1-Klik)</h3>
+                <h3 id="quickIdeasHeading">🔥 Ide Konten Viral Siap Eksekusi (1-Klik)</h3>
                 <p>Klik topik mana saja untuk langsung dimuat ke Robot</p>
               </div>
-              <button class="btn btn-ghost btn-sm" id="btnScanLiveTrendsQuick">🔍 Tarik Tren US Live</button>
+              <button class="btn btn-ghost btn-sm" id="btnScanLiveTrendsQuick">🔍 Tarik Tren Live</button>
             </div>
             <div class="trend-results" id="quickIdeasGrid" style="max-height:240px;"></div>
           </div>
@@ -575,6 +591,6 @@
   </nav>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script type="module" src="/js/app.js?v=5.5.2"></script>
+  <script type="module" src="/js/app.js?v=6.0.1"></script>
 </body>
 </html>
