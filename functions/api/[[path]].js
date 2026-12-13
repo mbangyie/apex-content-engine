@@ -88,11 +88,21 @@ function splitTextIntoChunks(text, maxLen = 175) {
   return chunks;
 }
 
+async function fetchTimed(targetUrl, options = {}, timeoutMs = 4200) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(targetUrl, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function fetchSuggestions(query, gl = 'US', hl = 'en', source = 'yt') {
   const ds = source === 'yt' ? '&ds=yt' : '';
   const url = `https://suggestqueries.google.com/complete/search?client=firefox${ds}&hl=${encodeURIComponent(hl)}&gl=${encodeURIComponent(gl)}&q=${encodeURIComponent(query)}`;
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } });
+    const res = await fetchTimed(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } }, 3800);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data?.[1]) ? data[1] : [];
@@ -115,13 +125,14 @@ function decodeXml(str = '') {
 async function fetchBreakingNewsRss(query, gl = 'US', hl = 'en') {
   const region = gl && gl.length === 2 ? gl.toUpperCase() : 'US';
   const lang = hl && hl.length >= 2 ? hl.slice(0, 2).toLowerCase() : 'en';
+  const mkt = region === 'ID' ? 'id-ID' : `${lang}-${region}`;
   const urls = [
+    `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&mkt=${encodeURIComponent(mkt)}`,
     `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:7d`)}&hl=${lang}-${region}&gl=${region}&ceid=${region}:${lang}`,
-    `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=${lang}-${region}&gl=${region}&ceid=${region}:${lang}`,
   ];
   for (const rssUrl of urls) {
     try {
-      const res = await fetch(rssUrl, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } });
+      const res = await fetchTimed(rssUrl, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } }, 4000);
       if (!res.ok) continue;
       const xml = await res.text();
       const items = [];
@@ -131,7 +142,8 @@ async function fetchBreakingNewsRss(query, gl = 'US', hl = 'en') {
         const block = m[1];
         const titleM = block.match(/<title>([\s\S]*?)<\/title>/i);
         const pubM = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
-        const srcM = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+        const srcM = block.match(/<(?:news:)?source[^>]*>([\s\S]*?)<\/(?:news:)?source>/i);
+        const descM = block.match(/<description>([\s\S]*?)<\/description>/i);
         const source = srcM ? decodeXml(srcM[1]) : '';
         let title = titleM ? decodeXml(titleM[1]) : '';
         if (source && title.endsWith(` - ${source}`)) {
@@ -139,8 +151,9 @@ async function fetchBreakingNewsRss(query, gl = 'US', hl = 'en') {
         } else {
           title = title.replace(/\s+-\s+[^-]+$/, '').trim();
         }
+        const summary = descM ? decodeXml(descM[1]).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220) : '';
         if (title.length >= 14) {
-          items.push({ title, source, pubDate: pubM ? decodeXml(pubM[1]) : '' });
+          items.push({ title, source, summary, pubDate: pubM ? decodeXml(pubM[1]) : '' });
         }
       }
       if (items.length > 0) return items;
@@ -153,11 +166,10 @@ async function fetchGoogleDailyBreakoutTrends(gl = 'US') {
   const geo = gl && gl.length === 2 ? gl.toUpperCase() : 'US';
   const rssUrls = [
     `https://trends.google.com/trending/rss?geo=${geo}`,
-    `https://trends.google.com/trends/trendingsearches/daily/rss?geo=${geo}`,
   ];
   for (const rssUrl of rssUrls) {
     try {
-      const res = await fetch(rssUrl, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } });
+      const res = await fetchTimed(rssUrl, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } }, 3800);
       if (!res.ok) continue;
       const xml = await res.text();
       const items = [];
