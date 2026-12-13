@@ -1242,7 +1242,7 @@ async function executeRender(mode, autoUploadIfStandalone = true) {
 
     const slug = sanitizeSlug(state.project.name);
     const filename = `${slug}_${mode === 'shorts' ? 'shorts_9x16' : 'long_16x9'}.${result.ext}`;
-    const thumbFilename = `${slug}_thumbnail.png`;
+    const thumbFilename = `${slug}_thumbnail.jpg`;
     const srtFilename = `${slug}.srt`;
 
     const videoUrl = URL.createObjectURL(result.blob);
@@ -1262,7 +1262,7 @@ async function executeRender(mode, autoUploadIfStandalone = true) {
         renderedThumbBlob = blob || null;
         if (blob) await saveBlobToDisk(slug, thumbFilename, blob);
         resolve();
-      }, 'image/png');
+      }, 'image/jpeg', 0.90);
     });
 
     const { entry } = addUploadReadyBundleToQueue(state.project, {
@@ -1307,6 +1307,82 @@ async function executeRender(mode, autoUploadIfStandalone = true) {
     $('btnRenderLong').disabled = false;
     $('btnRenderShorts').disabled = false;
   }
+}
+
+const activeUploadProgress = new Map();
+
+function updateLiveUploadUI(itemId, info) {
+  if (!info) {
+    activeUploadProgress.delete(itemId);
+  } else {
+    activeUploadProgress.set(itemId, info);
+  }
+  const bar = document.getElementById(`upBar_${itemId}`);
+  const txt = document.getElementById(`upTxt_${itemId}`);
+  if (bar && info) bar.style.width = `${Math.max(2, Math.min(100, info.pct || 0))}%`;
+  if (txt && info) txt.textContent = info.label || '';
+  if (info?.robotStageLabel) {
+    setRobotStage('st-upload', 'running', info.robotStageLabel);
+  }
+}
+
+function uploadBlobWithXhrProgress(uploadUrl, blob, mimeType, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const startTime = Date.now();
+    let lastProgressAt = Date.now();
+    let lastLoaded = 0;
+
+    // Watchdog: jika 50 detik berturut-turut tidak ada 1 byte pun terkirim, hentikan agar tidak hang selamanya
+    const stallTimer = setInterval(() => {
+      if (Date.now() - lastProgressAt > 50000) {
+        clearInterval(stallTimer);
+        try { xhr.abort(); } catch {}
+        reject(new Error('Koneksi upload HP macet >50 detik. Pastikan sinyal stabil & layar HP tidak terkunci, lalu klik Upload lagi.'));
+      }
+    }, 5000);
+
+    xhr.open('PUT', uploadUrl, true);
+    xhr.setRequestHeader('Content-Type', mimeType || 'video/webm');
+
+    xhr.upload.onprogress = evt => {
+      const total = evt.lengthComputable && evt.total > 0 ? evt.total : blob.size;
+      const loaded = evt.loaded || 0;
+      if (loaded > lastLoaded) {
+        lastLoaded = loaded;
+        lastProgressAt = Date.now();
+      }
+      const elapsedSec = Math.max(0.25, (Date.now() - startTime) / 1000);
+      const speedBps = loaded / elapsedSec;
+      const pct = Math.min(99, Math.round((loaded / Math.max(1, total)) * 100));
+      const remainSec = speedBps > 1000 ? Math.max(1, Math.round((total - loaded) / speedBps)) : 0;
+      if (onProgress) {
+        onProgress({ pct, loaded, total, speedBps, remainSec });
+      }
+    };
+
+    xhr.onload = () => {
+      clearInterval(stallTimer);
+      let json = {};
+      try { json = JSON.parse(xhr.responseText || '{}'); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300 && json.id) {
+        resolve(json);
+      } else {
+        reject(new Error(json?.error?.message || `Upload YouTube gagal (HTTP ${xhr.status})`));
+      }
+    };
+
+    xhr.onerror = () => {
+      clearInterval(stallTimer);
+      reject(new Error('Koneksi terputus saat mengupload video ke YouTube. Cek jaringan HP lalu coba lagi.'));
+    };
+
+    xhr.onabort = () => {
+      clearInterval(stallTimer);
+    };
+
+    xhr.send(blob);
+  });
 }
 
 async function uploadQueueItemToYouTube(itemId) {
@@ -1421,55 +1497,91 @@ async function uploadQueueItemToYouTube(itemId) {
         uploadUrl = fnData.uploadUrl;
       }
 
-      // Step 2: Upload binary video straight from HP browser to YouTube servers (zero Netlify size limit!)
-      toast('🚀 Mengupload video langsung dari HP ke YouTube...');
-      const putRes = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': mediaPack.mimeType || 'video/webm',
-        },
-        body: mediaPack.videoBlob,
+      // Step 2: Upload binary video via XHR with Live Progress Bar + Mobile WakeLock!
+      const totalMb = (mediaPack.videoBlob.size / 1048576).toFixed(1);
+      updateLiveUploadUI(item.id, {
+        pct: 3,
+        label: `🚀 Mulai upload ${totalMb} MB ke YouTube... (jangan kunci layar HP)`,
+        robotStageLabel: `Upload 0% (${totalMb} MB)`,
       });
-      const putJson = await putRes.json().catch(() => ({}));
-      if (!putRes.ok || !putJson.id) {
-        throw new Error(putJson?.error?.message || `Upload binary gagal (${putRes.status})`);
+      toast(`🚀 Mengupload ${totalMb} MB langsung ke YouTube (tahan layar HP tetap menyala)...`);
+
+      let uploadWakeLock = null;
+      try {
+        if ('wakeLock' in navigator) uploadWakeLock = await navigator.wakeLock.request('screen');
+      } catch {}
+
+      let putJson = null;
+      try {
+        putJson = await uploadBlobWithXhrProgress(
+          uploadUrl,
+          mediaPack.videoBlob,
+          mediaPack.mimeType || 'video/webm',
+          ({ pct, loaded, total, speedBps, remainSec }) => {
+            const sentMb = (loaded / 1048576).toFixed(1);
+            const totMb = (total / 1048576).toFixed(1);
+            const speedStr = speedBps >= 1048576
+              ? `${(speedBps / 1048576).toFixed(2)} MB/s`
+              : `${Math.round(speedBps / 1024)} KB/s`;
+            const etaStr = remainSec > 0 ? ` • sisa ~${remainSec} dtk` : '';
+            updateLiveUploadUI(item.id, {
+              pct,
+              label: `🚀 ${pct}% (${sentMb}/${totMb} MB) • ${speedStr}${etaStr}`,
+              robotStageLabel: `Upload ${pct}% (${speedStr})`,
+            });
+          }
+        );
+      } finally {
+        try { if (uploadWakeLock) await uploadWakeLock.release(); } catch {}
       }
 
-      // Step 3: Upload Custom Thumbnail PNG if available
+      // Step 3 & 4 IN PARALLEL (Thumbnail JPEG ringan + Pinned Comment bersamaan dengan timeout 10 dtk!)
+      updateLiveUploadUI(item.id, {
+        pct: 99,
+        label: '🖼️ Memasang Thumbnail & Pinned Comment...',
+        robotStageLabel: 'Pasang Thumbnail...',
+      });
+      const postTasks = [];
       if (mediaPack.thumbBlob) {
-        try {
-          await fetch(
+        const thumbMime = mediaPack.thumbBlob.type || 'image/jpeg';
+        postTasks.push(
+          fetchWithTimeout(
             `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(putJson.id)}&uploadType=media`,
             {
               method: 'POST',
               headers: {
                 Authorization: `Bearer ${tok.accessToken}`,
-                'Content-Type': 'image/png',
+                'Content-Type': thumbMime,
               },
               body: mediaPack.thumbBlob,
-            }
-          );
-        } catch {}
-      }
-
-      // Step 4: Auto-Post Pinned Comment Pancingan Interaksi
-      if (item.pinnedComment) {
-        try {
-          await fetch('https://www.googleapis.com/youtube/v3/commentThreads?part=snippet', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${tok.accessToken}`,
-              'Content-Type': 'application/json',
             },
-            body: JSON.stringify({
-              snippet: {
-                videoId: putJson.id,
-                topLevelComment: { snippet: { textOriginal: item.pinnedComment } },
-              },
-            }),
-          });
-        } catch {}
+            12000
+          ).catch(() => {})
+        );
       }
+      if (item.pinnedComment) {
+        postTasks.push(
+          fetchWithTimeout(
+            'https://www.googleapis.com/youtube/v3/commentThreads?part=snippet',
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${tok.accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                snippet: {
+                  videoId: putJson.id,
+                  topLevelComment: { snippet: { textOriginal: item.pinnedComment } },
+                },
+              }),
+            },
+            10000
+          ).catch(() => {})
+        );
+      }
+      if (postTasks.length > 0) await Promise.allSettled(postTasks);
+      updateLiveUploadUI(item.id, null);
 
       // Bersihkan blob dari RAM & IndexedDB setelah upload berhasil
       state.cloudBlobs.delete(item.id);
@@ -1550,6 +1662,7 @@ async function uploadQueueItemToYouTube(itemId) {
         : `⚠️ Video terupload (${item.dateStr} ${item.timeWib}), cek jadwal di YouTube Studio.`);
     }
   } catch (err) {
+    updateLiveUploadUI(item.id, null);
     item.stage = 'ready_to_upload';
     saveScheduleQueue(items);
     renderScheduleQueue();
@@ -1810,13 +1923,22 @@ function renderScheduleQueue() {
     return;
   }
 
-  wrap.innerHTML = items.map(item => `
+  wrap.innerHTML = items.map(item => {
+    const up = activeUploadProgress.get(item.id);
+    const isUp = item.stage === 'uploading' || !!up;
+    return `
     <div class="schedule-row">
       <strong>📅 ${item.dateStr}</strong>
       <span class="badge badge-cyan">${item.timeWib}</span>
       <div>
         <strong>${item.title}</strong>
         <div class="hint-text">${item.platform} • Market ${item.market} ${item.videoFilename ? `• 🎥 ${item.videoFilename}` : ''}</div>
+        ${isUp ? `
+          <div class="upload-live-box">
+            <div class="upload-live-txt" id="upTxt_${item.id}">${up?.label || '🚀 Menghubungkan ke server YouTube...'}</div>
+            <div class="upload-live-track"><div class="upload-live-fill" id="upBar_${item.id}" style="width:${up?.pct || 4}%;"></div></div>
+          </div>
+        ` : ''}
         ${item.ytConfirmedPublishAt ? `<div class="hint-text" style="color:#34d399;">⏰ Dikonfirmasi YouTube: ${new Date(item.ytConfirmedPublishAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' })} WIB</div>` : ''}
         ${item.youtubeStudioUrl ? `<a class="badge badge-green" href="${item.youtubeStudioUrl}" target="_blank" style="text-decoration:none;margin-top:4px;">🔗 Buka di YouTube Studio</a>` : ''}
       </div>
@@ -1824,11 +1946,12 @@ function renderScheduleQueue() {
         ${UPLOAD_STAGES.map(st => `<option value="${st.id}" ${st.id === item.stage ? 'selected' : ''}>${st.label}</option>`).join('')}
       </select>
       <div class="btn-row">
-        ${item.videoFilename && !item.youtubeVideoId ? `<button class="btn btn-primary btn-sm btn-yt-up" data-id="${item.id}">🚀 Upload</button>` : ''}
+        ${item.videoFilename && !item.youtubeVideoId ? `<button class="btn btn-primary btn-sm btn-yt-up" data-id="${item.id}" ${isUp ? 'disabled' : ''}>${isUp ? '⏳ Mengupload...' : '🚀 Upload'}</button>` : ''}
         <button class="btn btn-danger btn-sm btn-del-sc" data-id="${item.id}">🗑️</button>
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 
   wrap.querySelectorAll('.sched-stage-sel').forEach(sel => sel.addEventListener('change', e => {
     const all = loadScheduleQueue();
