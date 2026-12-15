@@ -888,7 +888,9 @@ PACING STRUCTURE: ${persona.pacing}
 CRITICAL 2026 YOUTUBE FAST-MONETIZATION, RETENTION & VISUAL-DIRECTION RULES:
 1. 100% ADSENSE GREEN-ICON & YPP AUTHENTIC CONTENT SAFE: ZERO violence/self-harm triggers, ZERO gambling ("judol/slot"), ZERO "guaranteed money / cepat kaya instan / cure disease / obat ajaib / banned / tonton sebelum dihapus" claims, and ZERO robotic AI clichés ("In today's fast-paced world", "Let's dive in", "Delve into", "Di era digital yang serba cepat", "Mari kita selami lebih dalam", "Tanpa basa-basi lagi", "Di video kali ini kita akan membahas").
 2. HIGH-RETENTION NARRATIVE ARC: Scene 1 (0–3s instant hook matching the persona — zero stiff "welcome back" intro) -> Mid scenes (escalating curiosity + open-loop bridge so viewers never swipe away) -> Final Scene (memorable payoff + natural engagement cue).
-3. STRICT LITERAL VISUAL PRECISION (ZERO OFF-TOPIC SCENES!): Every scene's "visualPrompt", "requiredSubjects", "stockKeyword", and "stockQueries" MUST literally depict the EXACT concrete subject of the main Topic AND the exact sentence spoken in THAT scene — NEVER use vague/generic filler scenes (like random city sky, empty office, or unrelated people walking) unless the narration literally talks about them! Every scene MUST show a DISTINCT concrete moment/subject, with 2–4 literal English nouns in "requiredSubjects" that MUST be clearly visible on screen.
+3. STRICT LITERAL VISUAL PRECISION (ZERO OFF-TOPIC SCENES & ZERO ABSTRACT VISUAL QUERIES!): Every scene's "visualPrompt", "requiredSubjects", "wikiEntities", "stockKeyword", and "stockQueries" MUST literally depict a CONCRETE PHOTOGRAPHABLE PHYSICAL SUBJECT (real people, real objects, real places, real actions a camera can capture) that matches BOTH the main Topic AND the exact sentence spoken in THAT scene!
+   - CRITICAL: NEVER put abstract concepts like "sensory marketing", "consumer psychology", "customer loyalty", "Pemasaran sensorik", "Psikologi konsumen", "Loyalitas pelanggan", "snowball effect", or "hidden pattern" in "wikiEntities" or "stockQueries"! ALWAYS translate abstract ideas into LITERAL VISIBLE SCENES (e.g., instead of "Psikologi konsumen", write "Indonesian coffee shop customers smiling", "Kedai kopi", "Barista espresso", "Warm cafe interior")!
+   - NEVER use vague/generic filler scenes (like random skyscrapers, empty office, or unrelated people walking) unless the narration literally talks about them! Every scene MUST show a DISTINCT concrete moment/subject, with 2–4 literal English nouns in "requiredSubjects".
 4. CLEAN SPOKEN TEXT ONLY: Narration must contain ONLY clean spoken words (no **bold**, no #hashtags, no [music] cues).
 5. NEVER include fake placeholder URLs like [Insert Link] or duplicate timestamps in descriptions.${kidsRule}
 ${langRule}`;
@@ -922,10 +924,10 @@ Return strictly valid JSON with this exact shape:
       "headline": "SHORT 2-4 WORD ON-SCREEN TEXT (${isId ? 'Bahasa Indonesia' : 'English'})",
       "narration": "${wordRule}",
       "visualPrompt": "${visualPromptSpec}",
-      "requiredSubjects": ["2 to 4 literal concrete ENGLISH nouns that MUST appear on screen for this exact sentence and topic"],
-      "wikiEntities": [${isId ? '"exact concrete Indonesian or English Wikipedia/Wikimedia topic entity (e.g. Borobudur, Kopi tubruk, Rupiah, Jakarta, Piramida Giza, Palung Mariana)", "second concrete visual entity matching THIS scene"' : '"exact concrete English Wikipedia/Wikimedia entity for THIS scene", "second concrete real-world object or place"'}],
-      "stockKeyword": "2-3 literal concrete ENGLISH words depicting this exact sentence and topic (NEVER generic filler like 'person thinking' or 'city street' unless spoken)",
-      "stockQueries": ["exact concrete ENGLISH subject+action 2-3 words", "closely related literal ENGLISH visual 2-3 words", "specific concrete topic object/place 2-3 words"],
+      "requiredSubjects": ["2 to 4 literal concrete VISIBLE ENGLISH nouns (objects/people/places a camera can photograph — NEVER abstract concepts!)"],
+      "wikiEntities": [${isId ? '"2-3 concrete PHYSICAL objects/places/activities in Indonesian or English that have real modern photos (e.g. Kedai kopi, Barista, Cangkir kopi, Borobudur, Rupiah, Pasar tradisional — NEVER abstract terms like Psikologi or Pemasaran!)"' : '"2-3 concrete PHYSICAL objects/places/activities with real modern photos — NEVER abstract nouns!"'}],
+      "stockKeyword": "2-3 literal concrete VISIBLE ENGLISH words depicting this exact sentence and topic (NEVER abstract words or generic filler)",
+      "stockQueries": ["concrete visible ENGLISH subject+action 2-3 words", "second concrete physical ENGLISH scene 2-3 words", "third concrete topic object/place 2-3 words"],
       "visualMood": "dramatic | focused | energetic | calm | futuristic | inspiring",
       "motion": "zoom-in | zoom-out | pan-left | pan-right",
       "includeInShorts": true
@@ -3219,76 +3221,678 @@ function applyDirectorCorrectionToScene(scene, audit) {
 }
 
 export async function selfCorrectSceneVisual(scene, project, settings, options = {}) {
-  const isLocalServer = !!options.isLocalServer;
   const aspectRatio = project?.format || '16:9';
-  const maxAttempts = Math.max(1, Math.min(2, Number(options.maxAttempts) || 2));
+  if (!scene.topicContext) scene.topicContext = project?.topic || '';
+  if (!scene.marketCode) scene.marketCode = project?.marketCode || 'ID';
+  if (!scene.visualWorld && project?.topicBrief?.visualWorld) scene.visualWorld = project.topicBrief.visualWorld;
+  if (!scene.forbiddenVisuals && project?.topicBrief?.forbiddenVisuals) scene.forbiddenVisuals = project.topicBrief.forbiddenVisuals;
+
+  // If caller explicitly requests forced re-selection (or scene currently has score < 7 / empty), immediately run Multi-Candidate Strict Vision Selection!
+  const alreadyCheckedAndFailed = typeof scene.directorScore === 'number' && scene.directorScore < 7;
+  if (!options.forceReplace && !alreadyCheckedAndFailed && scene.mediaUrl) {
+    const audit = options.precomputedAudit || await auditSingleSceneVisualWithDirector(scene, project, settings);
+    scene.directorScore = audit.score;
+    scene.directorVisible = audit.whatIsVisible || '';
+    scene.directorReason = audit.reason || '';
+    scene.selectionPassed = !!audit.passed;
+    if (audit.skipped || audit.passed) {
+      return { corrected: false, passed: true, score: audit.score, audit };
+    }
+    applyDirectorCorrectionToScene(scene, audit);
+  }
+
+  // Run Strict Multi-Candidate Vision Gatekeeper (compares 5-6 fresh candidates side-by-side, up to 3 strict rounds, rejects <7/10!)
+  const sel = await selectStrictVerifiedVisualForScene(scene, project, settings, {
+    aspectRatio,
+    maxRounds: Math.max(2, Number(options.maxRounds) || 3),
+    rejectCurrentUrl: true,
+    verifyWithVision: true,
+  });
+  scene.directorCorrected = sel.passed;
+  return {
+    corrected: sel.passed,
+    passed: sel.passed,
+    score: sel.score ?? scene.directorScore ?? 0,
+    rejected: sel.rejected || 0,
+    rounds: sel.rounds || 1,
+  };
+}
+
+// =========================================================================
+// v6.3 PRO STRICT PRE-SELECTION VISION GATEKEEPER
+// Audits & REJECTS off-topic candidates AT SELECTION TIME (comparing 5-6 real
+// candidates side-by-side in 1 single Vision call, up to 3 strict rounds)
+// BEFORE any scene is ever accepted onto the storyboard or rendered!
+// =========================================================================
+
+async function harvestVisualCandidatesForScene(scene, settings, aspectRatio = '16:9', options = {}) {
+  const isVert = aspectRatio === '9:16';
+  const width = isVert ? 720 : 1280;
+  const height = isVert ? 1280 : 720;
+  const isId = scene.marketCode === 'ID';
+  const rejectedSet = options.rejectedSet instanceof Set ? options.rejectedSet : new Set();
+  const maxPool = Math.max(4, Math.min(8, Number(options.maxPool) || 6));
+  const candidates = [];
+  const seenKeys = new Set();
+
+  const pushCand = c => {
+    if (!c || !c.url) return;
+    const k = c.reserveKey || c.url;
+    if (seenKeys.has(k) || rejectedSet.has(k) || rejectedSet.has(c.url)) return;
+    if (recentlyUsedVisualUrls.has(k) || inFlightVisualIds.has(k)) return;
+    seenKeys.add(k);
+    candidates.push(c);
+  };
+
+  const strictQueries = buildStrictSceneQueries(scene).slice(0, 3);
+  const entityQueries = Array.from(new Set([
+    ...(Array.isArray(scene.wikiEntities) ? scene.wikiEntities : []),
+    ...strictQueries,
+  ].map(q => String(q || '').trim()).filter(q => q.length >= 3))).slice(0, 4);
+
+  const jobs = [];
+
+  // SOURCE 1: Pexels HD Videos (if key set — inspect crisp video preview image first, download full MP4 ONLY if selected as winner!)
+  if (settings?.pexelsApiKey?.trim() && strictQueries.length > 0) {
+    jobs.push((async () => {
+      const orientation = isVert ? 'portrait' : 'landscape';
+      const localList = [];
+      for (const term of strictQueries.slice(0, 2)) {
+        try {
+          const res = await proxyFetch(
+            `https://api.pexels.com/videos/search?query=${encodeURIComponent(term)}&orientation=${orientation}&per_page=10&page=1`,
+            { headers: { Authorization: settings.pexelsApiKey.trim() }, timeoutMs: 8000 }
+          );
+          if (!res.ok) continue;
+          const data = await res.json();
+          for (const item of (data.videos || [])) {
+            const vidKey = `pexels:${item.id}`;
+            if (rejectedSet.has(vidKey) || recentlyUsedVisualUrls.has(vidKey) || inFlightVisualIds.has(vidKey)) continue;
+            const slugText = `${item.url || ''} ${term}`.replace(/[-_/]+/g, ' ');
+            const ev = evaluateCandidatePrecision(slugText, scene);
+            if (ev.score < 6) continue;
+            const mp4File = item?.video_files?.find(f => f.file_type === 'video/mp4' && f.width >= 720 && f.width <= 1920) || item?.video_files?.[0];
+            if (mp4File?.link) {
+              localList.push({
+                reserveKey: vidKey,
+                url: mp4File.link,
+                previewUrl: item.image || '',
+                needsBlobDownload: true,
+                type: 'video',
+                source: `Pexels HD Video`,
+                sourceBadge: '🌐 PEXELS HD',
+                title: slugText,
+                metaScore: ev.score + 12,
+              });
+            }
+          }
+          if (localList.length >= 3) break;
+        } catch {}
+      }
+      localList.sort((a, b) => b.metaScore - a.metaScore);
+      localList.slice(0, 3).forEach(pushCand);
+    })());
+  }
+
+  // SOURCE 2: Pixabay HD Videos (if key set)
+  if (settings?.pixabayApiKey?.trim() && strictQueries.length > 0) {
+    jobs.push((async () => {
+      const localList = [];
+      for (const term of strictQueries.slice(0, 2)) {
+        try {
+          const res = await proxyFetch(
+            `https://pixabay.com/api/videos/?key=${encodeURIComponent(settings.pixabayApiKey.trim())}&q=${encodeURIComponent(term)}&per_page=10&page=1`,
+            { timeoutMs: 8000 }
+          );
+          if (!res.ok) continue;
+          const data = await res.json();
+          for (const hit of (data.hits || [])) {
+            const vidKey = `pixabay:${hit.id}`;
+            if (rejectedSet.has(vidKey) || recentlyUsedVisualUrls.has(vidKey) || inFlightVisualIds.has(vidKey)) continue;
+            const vidLink = hit?.videos?.medium?.url || hit?.videos?.small?.url;
+            if (!vidLink) continue;
+            const ev = evaluateCandidatePrecision(`${hit.tags || ''} ${term}`, scene);
+            if (ev.score < 6) continue;
+            localList.push({
+              reserveKey: vidKey,
+              url: vidLink,
+              previewUrl: hit?.videos?.medium?.thumbnail || hit?.videos?.small?.thumbnail || '',
+              needsBlobDownload: true,
+              type: 'video',
+              source: `Pixabay HD Video`,
+              sourceBadge: '🌐 PIXABAY HD',
+              title: hit.tags || term,
+              metaScore: ev.score + 11,
+            });
+          }
+          if (localList.length >= 3) break;
+        } catch {}
+      }
+      localList.sort((a, b) => b.metaScore - a.metaScore);
+      localList.slice(0, 2).forEach(pushCand);
+    })());
+  }
+
+  // SOURCE 3: Bilingual Wikipedia Exact Entity HD Photos (id.wikipedia.org + en.wikipedia.org)
+  if (entityQueries.length > 0) {
+    jobs.push((async () => {
+      const langs = isId ? ['id', 'en'] : ['en'];
+      const localList = [];
+      for (const qTry of entityQueries.slice(0, 3)) {
+        for (const lang of langs) {
+          try {
+            const api = `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(qTry)}&gsrlimit=6&prop=pageimages|description&piprop=thumbnail&pithumbsize=${Math.max(width, 1280)}&format=json&origin=*`;
+            const data = await fetchWikimediaApiJson(api, 7000);
+            if (!data?.query?.pages) continue;
+            for (const p of Object.values(data.query.pages)) {
+              const thumb = p?.thumbnail;
+              const imgUrl = thumb?.source;
+              if (!imgUrl || !/\.(jpg|jpeg|png|webp)(\?|$)/i.test(imgUrl)) continue;
+              if (/(\.svg|flag|coat_of_arms|logo|map|emblem|icon|locator|symbol)/i.test(imgUrl)) continue;
+              if (rejectedSet.has(imgUrl) || recentlyUsedVisualUrls.has(imgUrl) || inFlightVisualIds.has(imgUrl)) continue;
+              const w = thumb.width || 0;
+              const h = thumb.height || 0;
+              if (w < 640 || h < 380) continue;
+              if (!isVert && h > w * 1.15) continue;
+              const descText = `${p.title || ''} ${p.description || ''} ${decodeURIComponent(imgUrl.split('/').pop() || '').replace(/[_-]+/g, ' ')}`;
+              const ev = evaluateCandidatePrecision(descText, scene);
+              if (ev.score < 0) continue;
+              const titleLow = String(p.title || '').toLowerCase();
+              const qLow = qTry.toLowerCase();
+              const directHit = titleLow.includes(qLow) || qLow.includes(titleLow) ? 14 : 0;
+              const total = ev.score + directHit + (lang === 'id' && isId ? 4 : 0);
+              if (total < 10) continue;
+              localList.push({
+                reserveKey: imgUrl,
+                url: imgUrl,
+                previewUrl: imgUrl,
+                type: 'image',
+                source: `Wikipedia ${lang.toUpperCase()} HD (${p.title})`,
+                sourceBadge: '📸 FOTO PRESISI',
+                title: p.title || qTry,
+                metaScore: total,
+              });
+            }
+          } catch {}
+        }
+        if (localList.length >= 3) break;
+      }
+      localList.sort((a, b) => b.metaScore - a.metaScore);
+      localList.slice(0, 3).forEach(pushCand);
+    })());
+  }
+
+  // SOURCE 4: Modern Wikimedia Commons HD Camera Photos (strict anti-engraving/painting/logo/selfie filter!)
+  if (entityQueries.length > 0) {
+    jobs.push((async () => {
+      const localList = [];
+      for (const qTry of entityQueries.slice(0, 3)) {
+        try {
+          const cleanQ = `${qTry} -engraving -painting -drawing -illustration -poster -map -logo -coat`;
+          const api = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:bitmap ' + cleanQ)}&gsrnamespace=6&gsrlimit=14&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=${Math.max(width, 1280)}&format=json&origin=*`;
+          const data = await fetchWikimediaApiJson(api, 7500);
+          if (!data?.query?.pages) continue;
+          for (const p of Object.values(data.query.pages)) {
+            const title = p?.title || '';
+            const info = p?.imageinfo?.[0];
+            if (!info || !/^image\/(jpeg|png|webp)$/i.test(info.mime || '')) continue;
+            const imgUrl = info.thumburl || info.url;
+            if (!imgUrl || rejectedSet.has(imgUrl) || recentlyUsedVisualUrls.has(imgUrl) || inFlightVisualIds.has(imgUrl)) continue;
+            const w = info.thumbwidth || info.width || 0;
+            const h = info.thumbheight || info.height || 0;
+            if (w < 720 || h < 420) continue;
+            if (!isVert && h > w * 1.15) continue;
+            const ext = info.extmetadata || {};
+            const descText = [
+              title.replace(/^File:/i, '').replace(/[_-]+/g, ' '),
+              ext.ObjectName?.value || '',
+              ext.ImageDescription?.value || '',
+              ext.Categories?.value || '',
+            ].join(' ').replace(/<[^>]+>/g, ' ');
+            const ev = evaluateCandidatePrecision(descText, scene);
+            if (ev.score < 10 || (ev.matchedSubjects + ev.matchedPrimary) < 1) continue;
+            localList.push({
+              reserveKey: imgUrl,
+              url: imgUrl,
+              previewUrl: imgUrl,
+              type: 'image',
+              source: `Wikimedia HD Modern`,
+              sourceBadge: '📸 FOTO PRESISI',
+              title: title.replace(/^File:/i, ''),
+              metaScore: ev.score,
+            });
+          }
+          if (localList.length >= 4) break;
+        } catch {}
+      }
+      localList.sort((a, b) => b.metaScore - a.metaScore);
+      localList.slice(0, 4).forEach(pushCand);
+    })());
+  }
+
+  // SOURCE 5: Relevant-Only Modern Editorial HD Photos (Unsplash CDN — 0 engravings, 0 weird selfies, strictly gated!)
+  jobs.push((async () => {
+    const kwWords = (scene.stockKeyword || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2);
+    const subWords = (scene.requiredSubjects || []).join(' ').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+    const visWords = (scene.visualPrompt || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+    const forbidWords = extractConcreteTokens((scene.forbiddenVisuals || []).join(' ')).filter(w => !subWords.includes(w));
+
+    const scored = VERIFIED_DOCUMENTARY_PHOTOS
+      .filter(item => !rejectedSet.has(item.id) && !recentlyUsedVisualUrls.has(item.id) && !inFlightVisualIds.has(item.id))
+      .map(item => {
+        const tagSet = item.tags.split(/\s+/);
+        let score = 0;
+        for (const fw of forbidWords) {
+          if (tagSet.some(t => t === fw || t.includes(fw))) score -= 25;
+        }
+        for (const w of subWords) {
+          if (tagSet.some(t => t === w || t.includes(w) || w.includes(t))) score += 8;
+        }
+        for (const w of kwWords) {
+          if (tagSet.some(t => t === w || t.includes(w) || w.includes(t))) score += 6;
+        }
+        for (const w of visWords) {
+          if (tagSet.some(t => t === w || t.startsWith(w))) score += 3;
+        }
+        return { item, score };
+      })
+      .filter(x => x.score >= 12)
+      .sort((a, b) => b.score - a.score);
+
+    for (const { item, score } of scored.slice(0, 2)) {
+      const fullUrl = `https://images.unsplash.com/${item.id}?auto=format&fit=crop&w=${width}&h=${height}&q=85`;
+      pushCand({
+        reserveKey: item.id,
+        url: fullUrl,
+        previewUrl: `https://images.unsplash.com/${item.id}?auto=format&fit=crop&w=480&h=300&q=75`,
+        needsBlobDownload: true,
+        type: 'image',
+        source: `Editorial HD Modern`,
+        sourceBadge: '📸 EDITORIAL HD',
+        title: item.tags,
+        metaScore: score + 5,
+      });
+    }
+  })());
+
+  // SOURCE 6: AI Cinema Image (0ms skip if circuit-broken; great candidate when available!)
+  if (Date.now() >= geminiImageUnavailableUntil || Date.now() >= pollinationsDownUntil) {
+    jobs.push((async () => {
+      const aiStill = await generateNarrativeMatchedAiStill(scene, width, height, settings, aspectRatio);
+      if (aiStill?.url) {
+        pushCand({
+          reserveKey: aiStill.url,
+          url: aiStill.url,
+          previewUrl: aiStill.url,
+          type: 'image',
+          source: aiStill.source || 'AI Cinema Presisi',
+          sourceBadge: aiStill.sourceBadge || '🎨 AI PRESISI',
+          title: scene.visualPrompt || scene.stockKeyword || 'AI Cinema',
+          metaScore: 95,
+        });
+      }
+    })());
+  }
+
+  // SOURCE 7: Free Moving HD Video (Wikimedia/NASA) ONLY for globally strong non-ID-local documentary topics
+  const isIdLocal = isId && detectIndonesiaLocalContext(scene);
+  if (!isIdLocal && !options.photosOnly) {
+    jobs.push((async () => {
+      const v = await searchInternetVideoForScene(scene, aspectRatio, false, true);
+      if (v?.url && !rejectedSet.has(v.url)) {
+        pushCand({
+          reserveKey: v.url,
+          url: v.url,
+          previewUrl: v.url,
+          type: 'video',
+          source: v.source || 'Internet HD Video',
+          sourceBadge: v.sourceBadge || '🌐 INTERNET HD',
+          title: v.internetTitle || scene.stockKeyword || '',
+          metaScore: (v.matchScore || 18) + 6,
+        });
+      }
+    })());
+  }
+
+  await Promise.allSettled(jobs);
+  return candidates.sort((a, b) => (b.metaScore || 0) - (a.metaScore || 0)).slice(0, maxPool);
+}
+
+// Single-Call Multi-Candidate Vision Gatekeeper: inspects ALL 4-6 candidates side-by-side BEFORE accepting any scene!
+async function judgeVisualCandidatesWithVision(candidates, scene, project, settings) {
+  const apiKey = String(settings?.aiApiKey || '').replace(/[\s\u200B-\u200D\uFEFF]+/g, '').trim();
+  if (!apiKey || settings?.aiProvider !== 'gemini' || !candidates.length) {
+    return { skipped: true, bestIndex: 0, bestScore: null, scores: [] };
+  }
+
+  // Extract 1 crisp 360px preview frame per candidate in parallel (fast!)
+  const withFrames = [];
+  await Promise.all(candidates.map(async (cand, origIdx) => {
+    const inspectUrl = cand.previewUrl || cand.url;
+    const inspectType = (cand.type === 'video' && cand.previewUrl && cand.previewUrl !== cand.url) ? 'image' : cand.type;
+    const frames = await extractVisualFramesForVision(inspectUrl, inspectType);
+    if (frames.length > 0) {
+      withFrames.push({ origIdx, cand, b64: frames[0] });
+    }
+  }));
+
+  if (withFrames.length === 0) {
+    return { skipped: false, bestIndex: -1, bestScore: 0, reason: 'Semua kandidat gagal dimuat/dibaca.', scores: [] };
+  }
+
+  // Keep deterministic order by origIdx
+  withFrames.sort((a, b) => a.origIdx - b.origIdx);
+
+  const isId = (project?.marketCode || scene.marketCode) === 'ID';
+  const topicFull = scene.topicContext || project?.topic || '';
+  const visualWorld = scene.visualWorld || project?.topicBrief?.visualWorld || (isId ? 'Authentic contemporary Indonesian / topic-accurate setting' : 'Topic-accurate real-world setting');
+  const forbidden = (scene.forbiddenVisuals || project?.topicBrief?.forbiddenVisuals || []).join(', ');
+
+  const candManifest = withFrames.map((x, i) => (
+    `CANDIDATE #${i}: source="${x.cand.source}" | type=${x.cand.type} | title="${String(x.cand.title || '').slice(0, 70)}"`
+  )).join('\n');
+
+  const prompt = `You are APEX STRICT VISUAL SELECTION GATEKEEPER — a perfectionist documentary film director selecting the SINGLE BEST visual BEFORE rendering a YouTube video targeting ${isId ? 'Indonesia (Bahasa Indonesia)' : 'Global English'}.
+You are looking at ${withFrames.length} REAL candidate images attached in EXACT order: CANDIDATE #0 through CANDIDATE #${withFrames.length - 1}.
+
+VIDEO TOPIC: "${topicFull}"
+AUTHENTIC VISUAL WORLD: "${visualWorld}"
+FORBIDDEN OFF-TOPIC VISUALS: "${forbidden || 'Old engravings/paintings, maps, flags, diagrams, logos, text slides, weird selfies, talking-head interviews, unrelated Western corporate skyscrapers/offices'}"
+SCENE HEADLINE: "${scene.headline || ''}"
+SCENE NARRATION (MUST MATCH THIS SENTENCE & TOPIC!): "${scene.narration || ''}"
+
+CANDIDATES ATTACHED:
+${candManifest}
+
+STRICT SELECTION & REJECTION RULES (0 to 10):
+- 9-10: Spot-on, crystal-clear modern visual that unmistakably depicts this exact scene narration & topic.
+- 7-8: Strong, clean, authentic modern documentary visual that genuinely supports the topic & narration visually.
+- 0-6: REJECT STRICTLY! (Off-topic, 18th/19th century engraving/illustration/painting, abstract geometry, map/flag/diagram/chart/logo, awkward selfie, wrong country/era, blurry, text watermark, or unrelated filler).
+
+DECISION:
+- Pick "bestCandidateNumber" (0 to ${withFrames.length - 1}) ONLY IF its score is >= 7!
+- If ALL candidates score < 7, you MUST set "bestCandidateNumber": -1 (REJECT ALL!) AND write MUCH BETTER, 100% CONCRETE, PHOTOGRAPHABLE replacement queries (NEVER abstract terms like "Psikologi konsumen" or "Pemasaran sensorik" — write literal visible objects/people/places!).
+
+Return strictly valid JSON:
+{
+  "bestCandidateNumber": -1,
+  "bestScore": 0,
+  "whatIsVisible": "1 concise Indonesian sentence of what is visible in the winning candidate (or why all failed)",
+  "reason": "1 concise Indonesian sentence explaining why the winner passed or why ALL candidates were rejected",
+  "scores": [
+    { "candidateNumber": 0, "score": 0, "note": "short Indonesian reason" }
+  ],
+  "nextStockQueries": ["concrete visible ENGLISH query 1 (2-3 words)", "concrete visible ENGLISH query 2", "concrete visible ENGLISH query 3"],
+  "nextWikiEntities": ["concrete physical ${isId ? 'Indonesian or English' : 'English'} object/place 1", "concrete physical object/place 2", "concrete physical object/place 3"],
+  "nextRequiredSubjects": ["noun1", "noun2", "noun3"],
+  "nextVisualPrompt": "vivid concrete ENGLISH photo description if rejected"
+}`;
+
+  const parts = [
+    ...withFrames.map(x => ({ inlineData: { mimeType: 'image/jpeg', data: x.b64 } })),
+    { text: prompt },
+  ];
+
+  const liveExtra = Array.isArray(discoveredGeminiFlashModels) ? discoveredGeminiFlashModels : [];
+  const candidateModels = Array.from(new Set([...getInitialGeminiCandidates(settings), ...liveExtra]));
+
+  for (const model of candidateModels) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await proxyFetch(url, {
+        method: 'POST',
+        timeoutMs: 24000,
+        headers: { 'Content-Type': 'application/json' },
+        body: {
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature: 0.12, responseMimeType: 'application/json' },
+        },
+      });
+      if (res.ok) {
+        verifiedWorkingGeminiModel = model;
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parsed = extractJsonFromText(text);
+        const rawBest = Number(parsed?.bestCandidateNumber ?? -1);
+        const rawScore = Math.max(0, Math.min(10, Number(parsed?.bestScore ?? 0)));
+        const mappedScores = Array.isArray(parsed?.scores)
+          ? parsed.scores.map(s => {
+              const slot = withFrames[Number(s.candidateNumber)];
+              return {
+                origIdx: slot ? slot.origIdx : -1,
+                score: Math.max(0, Math.min(10, Number(s.score ?? 0))),
+                note: String(s.note || '').trim(),
+              };
+            })
+          : [];
+
+        // Enforce strict >= 7 acceptance rule even if LLM returned an index with score < 7
+        const chosenSlot = (rawBest >= 0 && rawBest < withFrames.length && rawScore >= 7) ? withFrames[rawBest] : null;
+        return {
+          skipped: false,
+          bestIndex: chosenSlot ? chosenSlot.origIdx : -1,
+          bestScore: rawScore,
+          whatIsVisible: String(parsed?.whatIsVisible || '').trim(),
+          reason: String(parsed?.reason || '').trim(),
+          scores: mappedScores,
+          nextStockQueries: Array.isArray(parsed?.nextStockQueries) ? parsed.nextStockQueries.map(String).filter(Boolean).slice(0, 3) : [],
+          nextWikiEntities: Array.isArray(parsed?.nextWikiEntities) ? parsed.nextWikiEntities.map(String).filter(Boolean).slice(0, 3) : [],
+          nextRequiredSubjects: Array.isArray(parsed?.nextRequiredSubjects) ? parsed.nextRequiredSubjects.map(s => String(s).toLowerCase().trim()).filter(Boolean).slice(0, 4) : [],
+          nextVisualPrompt: String(parsed?.nextVisualPrompt || '').trim(),
+        };
+      }
+      if (res.status === 429 || res.status === 503) {
+        // Gentle backoff then seamlessly try alternate live model (separate RPM quota bucket!)
+        await new Promise(r => setTimeout(r, 1800));
+        continue;
+      }
+      if (res.status !== 404) break;
+    } catch {}
+  }
+
+  return { skipped: true, bestIndex: withFrames[0].origIdx, bestScore: null, scores: [] };
+}
+
+async function materializeWinningCandidate(cand) {
+  if (!cand) return null;
+  if (cand.needsBlobDownload && /^https:\/\//i.test(cand.url)) {
+    try {
+      const res = await proxyFetch(cand.url, { timeoutMs: 18000 });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size > 4000) {
+          return {
+            url: URL.createObjectURL(blob),
+            type: cand.type,
+            source: cand.source,
+            sourceBadge: cand.sourceBadge,
+            reserveKey: cand.reserveKey || cand.url,
+          };
+        }
+      }
+    } catch {}
+    return null;
+  }
+  return {
+    url: cand.url,
+    type: cand.type,
+    source: cand.source,
+    sourceBadge: cand.sourceBadge,
+    reserveKey: cand.reserveKey || cand.url,
+  };
+}
+
+// MASTER STRICT PRE-SELECTION ENGINE (v6.3 PRO):
+// Harvests 5-6 candidates -> Vision Gatekeeper inspects ALL of them BEFORE accepting ->
+// Strictly rejects <7/10, rewrites concrete queries & retries up to 3 rounds!
+export async function selectStrictVerifiedVisualForScene(scene, project, settings, options = {}) {
+  const aspectRatio = options.aspectRatio || project?.format || '16:9';
+  const maxRounds = Math.max(1, Math.min(3, Number(options.maxRounds) || 3));
+  const onStatus = typeof options.onStatus === 'function' ? options.onStatus : () => {};
 
   if (!scene.topicContext) scene.topicContext = project?.topic || '';
   if (!scene.marketCode) scene.marketCode = project?.marketCode || 'ID';
   if (!scene.visualWorld && project?.topicBrief?.visualWorld) scene.visualWorld = project.topicBrief.visualWorld;
   if (!scene.forbiddenVisuals && project?.topicBrief?.forbiddenVisuals) scene.forbiddenVisuals = project.topicBrief.forbiddenVisuals;
 
-  // Step 1: Audit current visual (or reuse precomputed batch audit)
-  let audit = options.precomputedAudit || await auditSingleSceneVisualWithDirector(scene, project, settings);
-  scene.directorScore = audit.score;
-  scene.directorVisible = audit.whatIsVisible || '';
-  scene.directorReason = audit.reason || '';
-
-  if (audit.skipped || audit.passed) {
-    return { corrected: false, passed: true, score: audit.score, audit };
+  const rejectedSet = new Set();
+  if (options.rejectCurrentUrl && scene.mediaUrl) {
+    rejectedSet.add(scene.mediaUrl);
+    if (scene.mediaReserveKey) rejectedSet.add(scene.mediaReserveKey);
+    reserveVisualId(scene.mediaReserveKey || scene.mediaUrl);
   }
 
-  // Step 2: Self-Correction Loop (rewrite prompt/entities/queries -> blacklist bad URL -> replace -> re-verify!)
-  let wasCorrected = false;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    applyDirectorCorrectionToScene(scene, audit);
+  let totalRejected = 0;
+  let bestFallback = null; // { cand, score, visible, reason }
+  const useVisionGate = options.verifyWithVision !== false
+    && String(settings?.aiApiKey || '').trim().length > 5
+    && settings?.aiProvider === 'gemini';
 
-    // Use ai-only (which cleanly cascades: Gemini Image -> Pollinations -> Wikipedia EN/ID HD -> Wikimedia HD -> Curated Relevant-Only)
-    const forceAiOnly = attempt >= 2 || audit.recommendedSource === 'ai-image' || scene.visualStyle === 'animation-3d' || scene.marketCode === 'ID';
-    const vis = await fetchSceneVisual(scene, settings, aspectRatio, {
-      isLocalServer,
-      marketCode: scene.marketCode,
-      saveToLocalBroll: false,
-      verifyWithVision: !forceAiOnly,
-      strictPrecision: true,
-      forceAiOnly,
+  for (let round = 1; round <= maxRounds; round++) {
+    onStatus({ round, maxRounds, phase: 'harvesting', totalRejected });
+    const pool = await harvestVisualCandidatesForScene(scene, settings, aspectRatio, {
+      rejectedSet,
+      maxPool: 6,
+      photosOnly: round >= 2 && scene.marketCode === 'ID',
     });
 
-    if (vis?.url) {
-      scene.mediaUrl = vis.url;
-      scene.mediaType = vis.type;
-      scene.mediaSource = vis.source || 'AI Director Corrected';
-      scene.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '📸 FOTO PRESISI');
-      scene.isInternetMedia = true;
-      wasCorrected = true;
+    if (pool.length === 0) {
+      // Broaden to topic anchor on next round so we never starve
+      const anchor = inferTopicVisualAnchor(scene.topicContext || project?.topic || '', scene.marketCode === 'ID');
+      scene.stockQueries = [anchor.en, ...(scene.stockQueries || [])].slice(0, 3);
+      scene.wikiEntities = [...anchor.wiki, ...(scene.wikiEntities || [])].slice(0, 3);
+      scene.requiredSubjects = Array.from(new Set([...anchor.subs, ...(scene.requiredSubjects || [])])).slice(0, 4);
+      continue;
+    }
 
-      if (options.skipInlineReaudit) {
-        scene.directorCorrected = true;
-        return { corrected: true, passed: false, score: scene.directorScore, audit };
+    if (!useVisionGate) {
+      const top = await materializeWinningCandidate(pool[0]);
+      if (top) {
+        reserveVisualId(top.reserveKey);
+        scene.mediaUrl = top.url;
+        scene.mediaType = top.type;
+        scene.mediaSource = top.source;
+        scene.mediaBadge = top.sourceBadge;
+        scene.mediaReserveKey = top.reserveKey;
+        scene.isInternetMedia = true;
+        scene.selectionPassed = true;
+        scene.directorScore = null;
+        return { passed: true, score: null, rounds: round, rejected: 0, visual: top };
       }
+      continue;
+    }
 
-      const reAudit = await auditSingleSceneVisualWithDirector(scene, project, settings);
-      audit = reAudit;
-      scene.directorScore = reAudit.score;
-      scene.directorVisible = reAudit.whatIsVisible || '';
-      scene.directorReason = reAudit.reason || '';
-      scene.directorCorrected = true;
-      if (reAudit.passed || reAudit.skipped) {
-        return { corrected: true, passed: true, score: reAudit.score, audit: reAudit };
+    onStatus({ round, maxRounds, phase: 'judging', poolSize: pool.length, totalRejected });
+    const verdict = await judgeVisualCandidatesWithVision(pool, scene, project, settings);
+
+    if (verdict.skipped) {
+      // Vision API temporarily busy -> pick best metadata candidate honestly without fake 7/10 score
+      const top = await materializeWinningCandidate(pool[0]);
+      if (top) {
+        reserveVisualId(top.reserveKey);
+        scene.mediaUrl = top.url;
+        scene.mediaType = top.type;
+        scene.mediaSource = top.source;
+        scene.mediaBadge = top.sourceBadge;
+        scene.mediaReserveKey = top.reserveKey;
+        scene.isInternetMedia = true;
+        scene.selectionPassed = true;
+        scene.directorScore = null;
+        scene.directorReason = 'Audit Vision dilewati sementara (API sibuk) — memakai kandidat skor metadata tertinggi.';
+        return { passed: true, skipped: true, score: null, rounds: round, rejected: totalRejected, visual: top };
       }
+      break;
+    }
+
+    // Track highest-scoring fallback across rounds in case all 3 rounds stay <7
+    for (const scItem of (verdict.scores || [])) {
+      const c = pool[scItem.origIdx];
+      if (c && (!bestFallback || scItem.score > bestFallback.score)) {
+        bestFallback = { cand: c, score: scItem.score, visible: scItem.note, reason: scItem.note || verdict.reason };
+      }
+    }
+
+    // WINNER FOUND (>= 7/10)! Materialize & LOCK immediately!
+    if (verdict.bestIndex >= 0 && verdict.bestIndex < pool.length && verdict.bestScore >= 7) {
+      const winCand = pool[verdict.bestIndex];
+      const materialized = await materializeWinningCandidate(winCand);
+      if (materialized) {
+        reserveVisualId(materialized.reserveKey);
+        const rejectedThisRound = Math.max(0, pool.length - 1);
+        totalRejected += rejectedThisRound;
+        scene.mediaUrl = materialized.url;
+        scene.mediaType = materialized.type;
+        scene.mediaSource = `${materialized.source} (Seleksi Ketat R${round})`;
+        scene.mediaBadge = `🛡️ LOLOS ${verdict.bestScore}/10`;
+        scene.mediaReserveKey = materialized.reserveKey;
+        scene.isInternetMedia = true;
+        scene.selectionPassed = true;
+        scene.directorScore = verdict.bestScore;
+        scene.directorVisible = verdict.whatIsVisible || '';
+        scene.directorReason = verdict.reason || '';
+        scene.rejectedCandidatesCount = totalRejected;
+        scene.selectionRounds = round;
+        onStatus({ round, maxRounds, phase: 'accepted', score: verdict.bestScore, totalRejected });
+        return {
+          passed: true,
+          score: verdict.bestScore,
+          rounds: round,
+          rejected: totalRejected,
+          visual: materialized,
+          verdict,
+        };
+      }
+    }
+
+    // ALL CANDIDATES IN THIS ROUND REJECTED (< 7/10)!
+    totalRejected += pool.length;
+    for (const c of pool) {
+      rejectedSet.add(c.reserveKey || c.url);
+      rejectedSet.add(c.url);
+    }
+    onStatus({ round, maxRounds, phase: 'rejected_retrying', bestScore: verdict.bestScore, totalRejected });
+
+    // Apply Vision Gatekeeper's concrete rewritten queries for the next round!
+    if (verdict.nextVisualPrompt) scene.visualPrompt = verdict.nextVisualPrompt;
+    if (verdict.nextStockQueries?.length > 0) {
+      scene.stockQueries = verdict.nextStockQueries;
+      scene.stockKeyword = verdict.nextStockQueries[0];
+    }
+    if (verdict.nextWikiEntities?.length > 0) {
+      scene.wikiEntities = verdict.nextWikiEntities;
+    }
+    if (verdict.nextRequiredSubjects?.length > 0) {
+      scene.requiredSubjects = verdict.nextRequiredSubjects;
     }
   }
 
-  return { corrected: wasCorrected, passed: (scene.directorScore || 0) >= 7, score: scene.directorScore || 0, audit };
+  // After all strict rounds, NO candidate passed >= 7/10 -> mark clearly as REJECTED so Pre-Render Gate blocks auto-render!
+  if (bestFallback?.cand) {
+    const fb = await materializeWinningCandidate(bestFallback.cand);
+    if (fb) {
+      scene.mediaUrl = fb.url;
+      scene.mediaType = fb.type;
+      scene.mediaSource = `${fb.source} (Ditolak Juri <7/10)`;
+      scene.mediaBadge = `🚫 DITOLAK ${bestFallback.score}/10`;
+      scene.mediaReserveKey = fb.reserveKey;
+      scene.isInternetMedia = true;
+    }
+  }
+  scene.selectionPassed = false;
+  scene.directorScore = bestFallback ? bestFallback.score : 0;
+  scene.directorVisible = bestFallback?.visible || 'Semua kandidat ditolak Juri Vision';
+  scene.directorReason = bestFallback?.reason || 'Belum ditemukan visual yang benar-benar pas dengan narasi & topik (skor <7/10).';
+  scene.rejectedCandidatesCount = totalRejected;
+  scene.selectionRounds = maxRounds;
+  return { passed: false, score: scene.directorScore, rounds: maxRounds, rejected: totalRejected };
 }
 
 export async function auditAndAutoCorrectAllScenes(project, settings, options = {}) {
   const scenes = project?.scenes || [];
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
-  const summary = { total: scenes.length, passedInitially: 0, corrected: 0, finalPassed: 0, avgScore: 0, skipped: false };
+  const summary = { total: scenes.length, passedInitially: 0, corrected: 0, finalPassed: 0, failedCount: 0, totalRejected: 0, avgScore: 0, skipped: false };
   if (scenes.length === 0) return summary;
 
-  // Ensure every scene carries project topic/world/forbidden context
   for (const sc of scenes) {
     if (!sc.topicContext) sc.topicContext = project?.topic || '';
     if (!sc.marketCode) sc.marketCode = project?.marketCode || 'ID';
@@ -3296,68 +3900,59 @@ export async function auditAndAutoCorrectAllScenes(project, settings, options = 
     if (!sc.forbiddenVisuals && project?.topicBrief?.forbiddenVisuals) sc.forbiddenVisuals = project.topicBrief.forbiddenVisuals;
   }
 
-  // PHASE 1: Single-Call Holistic Storyboard Audit (ALL scenes in 1 API call — zero 429!)
-  onProgress({ index: 0, total: scenes.length, phase: 'auditing', scene: scenes[0] });
-  const allIndices = scenes.map((_, i) => i);
-  const batchMap = await auditScenesBatchWithDirector(allIndices, project, settings);
+  // Only batch-audit scenes that haven't already been verified >= 7 by the pre-selection gatekeeper
+  const needAuditIndices = scenes
+    .map((sc, i) => (options.forceReaudit || typeof sc.directorScore !== 'number' || !sc.mediaUrl) ? i : -1)
+    .filter(i => i >= 0);
 
-  if (!batchMap) {
-    // API unavailable/rate-limited -> stay 100% honest, do NOT fake-pass as 7/10!
-    summary.skipped = true;
-    return summary;
-  }
-
-  const failedIndices = [];
-  for (let i = 0; i < scenes.length; i++) {
-    const sc = scenes[i];
-    const a = batchMap.get(i);
-    if (!a) continue;
-    sc.directorScore = a.score;
-    sc.directorVisible = a.whatIsVisible || '';
-    sc.directorReason = a.reason || '';
-    if (a.passed) {
-      summary.passedInitially++;
-      onProgress({ index: i, total: scenes.length, phase: 'checked', scene: sc, result: a });
-    } else {
-      failedIndices.push({ i, audit: a });
+  if (needAuditIndices.length > 0) {
+    onProgress({ index: 0, total: scenes.length, phase: 'auditing', scene: scenes[0] });
+    const batchMap = await auditScenesBatchWithDirector(needAuditIndices, project, settings);
+    if (!batchMap) {
+      summary.skipped = true;
+      return summary;
     }
-  }
-
-  // PHASE 2: Auto-Replace ONLY the failing scenes (<7/10) using Director's targeted EN+ID queries!
-  const replacedIndices = [];
-  for (const { i, audit } of failedIndices) {
-    const sc = scenes[i];
-    onProgress({ index: i, total: scenes.length, phase: 'corrected', scene: sc });
-    const res = await selfCorrectSceneVisual(sc, project, settings, {
-      isLocalServer: !!options.isLocalServer,
-      maxAttempts: 1,
-      precomputedAudit: audit,
-      skipInlineReaudit: true,
-    });
-    if (res.corrected) {
-      summary.corrected++;
-      replacedIndices.push(i);
-    }
-  }
-
-  // PHASE 3: One single batch verification pass on the replaced scenes (still only 2 total API calls!)
-  if (replacedIndices.length > 0) {
-    const reMap = await auditScenesBatchWithDirector(replacedIndices, project, settings);
-    if (reMap) {
-      for (const idx of replacedIndices) {
-        const ra = reMap.get(idx);
-        if (ra) {
-          scenes[idx].directorScore = ra.score;
-          scenes[idx].directorVisible = ra.whatIsVisible || '';
-          scenes[idx].directorReason = ra.reason || '';
-          scenes[idx].directorCorrected = true;
-        }
+    for (const idx of needAuditIndices) {
+      const a = batchMap.get(idx);
+      if (a) {
+        scenes[idx].directorScore = a.score;
+        scenes[idx].directorVisible = a.whatIsVisible || '';
+        scenes[idx].directorReason = a.reason || '';
+        scenes[idx].selectionPassed = a.passed;
+        if (!a.passed) applyDirectorCorrectionToScene(scenes[idx], a);
       }
     }
   }
 
+  // Strictly re-select EVERY failing scene (< 7/10 or empty) using the Multi-Candidate Pre-Selection Vision Gatekeeper!
+  for (let i = 0; i < scenes.length; i++) {
+    const sc = scenes[i];
+    const alreadyOk = sc.mediaUrl && typeof sc.directorScore === 'number' && sc.directorScore >= 7;
+    if (alreadyOk) {
+      summary.passedInitially++;
+      summary.finalPassed++;
+      onProgress({ index: i, total: scenes.length, phase: 'checked', scene: sc });
+      continue;
+    }
+    onProgress({ index: i, total: scenes.length, phase: 'corrected', scene: sc });
+    const selRes = await selectStrictVerifiedVisualForScene(sc, project, settings, {
+      aspectRatio: project?.format || '16:9',
+      maxRounds: options.maxRounds || 3,
+      rejectCurrentUrl: true,
+      verifyWithVision: true,
+    });
+    summary.totalRejected += selRes.rejected || 0;
+    if (selRes.passed) {
+      summary.corrected++;
+      summary.finalPassed++;
+      sc.directorCorrected = true;
+    } else {
+      summary.failedCount++;
+    }
+    onProgress({ index: i, total: scenes.length, phase: selRes.passed ? 'corrected' : 'failed', scene: sc, result: selRes });
+  }
+
   const scoredScenes = scenes.filter(s => typeof s.directorScore === 'number');
-  summary.finalPassed = scoredScenes.filter(s => s.directorScore >= 7).length;
   const totalScore = scoredScenes.reduce((acc, s) => acc + s.directorScore, 0);
   summary.avgScore = scoredScenes.length > 0 ? Number((totalScore / scoredScenes.length).toFixed(1)) : 0;
   return summary;

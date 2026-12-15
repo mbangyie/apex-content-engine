@@ -16,6 +16,7 @@ import {
   analyzeCompetitorVideo,
   generateFullContentBlueprint,
   fetchSceneVisual,
+  selectStrictVerifiedVisualForScene,
   selfCorrectSceneVisual,
   auditAndAutoCorrectAllScenes,
   batchAnalyzeBrollVision,
@@ -1237,14 +1238,18 @@ async function runFullRobot(autoRenderAndUpload = true) {
     if (useHybridLocalFirst && isLocalServer && Object.keys(state.brollVisionIndex || {}).length === 0) {
       await loadBrollVisionIndex();
     }
-    const visConcurrency = visMode === 'veo' ? 2 : 3;
+
+    const wantVisionGate = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim() && state.settings.aiProvider === 'gemini');
+    const wantStrictPrecision = $('chkStrictVisualPrecision') ? !!$('chkStrictVisualPrecision').checked : true;
+    let totalRejectedCandidates = 0;
+
+    // STAGE 3 (v6.3 PRO STRICT PRE-SELECTION VISION GATEKEEPER):
+    // Seleksi & audit AI Vision bekerja LANGSUNG DI AWAL saat memilih setiap scene (membandingkan 5-6 kandidat nyata,
+    // MENOLAK ketat semua kandidat <7/10, menulis ulang query & mencari ulang hingga 3 putaran SEBELUM diterima)!
+    const visConcurrency = wantVisionGate ? 1 : 3;
     const visualJob = runParallelPool(scenes, visConcurrency, async (sc, i) => {
       try {
-        const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
-        const wantStrictPrecision = $('chkStrictVisualPrecision') ? !!$('chkStrictVisualPrecision').checked : true;
-
         if (useHybridLocalFirst && localBrollPool.length > 0 && i % 2 === 1) {
-          // Hybrid mode: at most half the scenes from fresh cooldown-checked broll/, rest from Internet for variety!
           const localClip = pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, true, 6);
           if (localClip) {
             sc.mediaUrl = localClip.url;
@@ -1252,6 +1257,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
             sc.mediaSource = state.brollVisionIndex?.[localClip.url]?.sceneSummary ? '🧠 Vision B-Roll' : '🎥 Local B-Roll';
             sc.mediaBadge = state.brollVisionIndex?.[localClip.url]?.sceneSummary ? '🧠 VISION BROLL' : '🎥 LOCAL BROLL';
             sc.isInternetMedia = false;
+            sc.selectionPassed = true;
             mDone++;
             setRobotStage('st-visual', mDone === total ? 'done' : 'running', `${mDone}/${total} Variasi`);
             updatePar();
@@ -1259,69 +1265,100 @@ async function runFullRobot(autoRenderAndUpload = true) {
           }
         }
 
-        // DEFAULT (INTERNET-FIRST PRO): Ambil 100% scene segar & bervariasi langsung dari Internet sesuai narasi!
-        const vis = await fetchSceneVisual(sc, state.settings, state.project.format, {
-          isLocalServer,
-          marketCode: state.project.marketCode,
-          saveToLocalBroll: false,
-          verifyWithVision: wantVisionVerify,
-          strictPrecision: wantStrictPrecision,
-        });
-        if (vis.warning && !veoWarnShown) {
-          veoWarnShown = true;
-          toast(`💡 ${vis.warning}`);
-        }
-        if (vis.url) {
-          sc.mediaUrl = vis.url;
-          sc.mediaType = vis.type;
-          sc.mediaSource = vis.source || 'Internet HD Cinema';
-          sc.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI CINEMA');
-          sc.isInternetMedia = true;
-          if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
-          if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url;
-        } else if (localBrollPool.length > 0) {
-          // Offline backup ONLY if internet completely failed
-          const backupClip = pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, true, 0);
-          if (backupClip) {
-            sc.mediaUrl = backupClip.url;
-            sc.mediaType = backupClip.type;
-            sc.mediaSource = 'Backup Local B-Roll (Offline)';
-            sc.mediaBadge = '🎥 BACKUP BROLL';
-            sc.isInternetMedia = false;
+        if (visMode === 'veo') {
+          const vis = await fetchSceneVisual(sc, state.settings, state.project.format, {
+            isLocalServer,
+            marketCode: state.project.marketCode,
+            saveToLocalBroll: false,
+            verifyWithVision: wantVisionGate,
+            strictPrecision: wantStrictPrecision,
+          });
+          if (vis.warning && !veoWarnShown) { veoWarnShown = true; toast(`💡 ${vis.warning}`); }
+          if (vis.url) {
+            sc.mediaUrl = vis.url;
+            sc.mediaType = vis.type;
+            sc.mediaSource = vis.source || 'Google Veo AI';
+            sc.mediaBadge = vis.sourceBadge || '🎬 VEO AI';
+            sc.isInternetMedia = true;
+            sc.selectionPassed = true;
+          }
+        } else {
+          // STRICT PRE-SELECTION GATEKEEPER (bekerja sejak awal pemilihan tiap scene!)
+          const sel = await selectStrictVerifiedVisualForScene(sc, state.project, state.settings, {
+            aspectRatio: state.project.format,
+            maxRounds: wantVisionGate ? 3 : 1,
+            verifyWithVision: wantVisionGate,
+            onStatus: st => {
+              const phaseTxt = st.phase === 'judging'
+                ? `Juri Vision menilai ${st.poolSize || 5} kandidat (R${st.round}/${st.maxRounds})`
+                : (st.phase === 'rejected_retrying'
+                  ? `Ditolak (<7/10) • cari ulang putaran ${Math.min(st.maxRounds, st.round + 1)}/${st.maxRounds}`
+                  : `Mengumpulkan kandidat HD (R${st.round}/${st.maxRounds})`);
+              setRobotStage('st-visual', 'running', `🛡️ S${i + 1}: ${phaseTxt.slice(0, 28)}`);
+            },
+          });
+          totalRejectedCandidates += sel.rejected || 0;
+          if (i === 0 && sc.mediaUrl && sc.mediaType === 'image') {
+            state.project.thumbnail.bgImageUrl = sc.mediaUrl;
+          }
+          if (!sc.mediaUrl && localBrollPool.length > 0) {
+            const backupClip = pickBestMatchingBroll(sc, localBrollPool, usedBrollUrls, true, 0);
+            if (backupClip) {
+              sc.mediaUrl = backupClip.url;
+              sc.mediaType = backupClip.type;
+              sc.mediaSource = 'Backup Local B-Roll (Offline)';
+              sc.mediaBadge = '🎥 BACKUP BROLL';
+              sc.isInternetMedia = false;
+            }
           }
         }
-      } catch (e) { console.warn('Visual err:', e); }
+      } catch (e) { console.warn('Visual selection err:', e); }
       mDone++;
-      setRobotStage('st-visual', mDone === total ? 'done' : 'running', `${mDone}/${total} Internet Pas Narasi`);
+      const passedSoFar = scenes.filter(s => s.selectionPassed !== false && !!s.mediaUrl).length;
+      setRobotStage('st-visual', mDone === total ? 'done' : 'running', `🛡️ ${passedSoFar}/${total} Lolos Seleksi`);
       updatePar();
     });
 
     await Promise.all([voiceJob, visualJob]);
 
-    // STAGE 3.5 (v6.1 COGNITIVE DIRECTOR): Audit SEMUA scene aktual vs Topik & Narasi + Koreksi Otomatis scene yang meleset!
-    const runAutoCorrection = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim() && state.settings.aiProvider === 'gemini');
-    if (runAutoCorrection) {
-      setRobotStage('st-visual', 'running', '🧠 Koreksi AI Director...');
-      const auditSum = await auditAndAutoCorrectAllScenes(state.project, state.settings, {
-        isLocalServer,
-        maxAttempts: 2,
-        onProgress: ({ index, total: tot, phase }) => {
-          const pct = 72 + Math.round(((index + 1) / Math.max(1, tot)) * 10);
-          const label = phase === 'corrected' ? `Diperbaiki otomatis` : `Memeriksa kesesuaian`;
-          showBanner(`🧠 3.5/5 • AI Visual Director ${label} Scene ${index + 1}/${tot}...`, 'Memastikan 100% scene pas dengan topik & narasi', pct);
-          setRobotStage('st-visual', 'running', `🧠 Audit ${index + 1}/${tot}`);
-        },
-      });
-      if (auditSum.skipped) {
-        setRobotStage('st-visual', 'done', 'Visual Siap (Audit dilewati)');
-        toast('⚠️ AI Director dilewati sementara (API sibuk) — visual presisi sudah terpasang, klik "🧠 Audit & Koreksi" di Tab 2 jika perlu.');
+    // STAGE 3.5 (STRICT PRE-RENDER QUALITY GATE):
+    // Jika masih ada scene yang gagal lolos seleksi (<7/10 atau kosong), jalankan 1 putaran penyelamatan ketat otomatis!
+    let failedScenes = scenes.filter(s => !s.mediaUrl || (typeof s.directorScore === 'number' && s.directorScore < 7));
+    if (failedScenes.length > 0 && wantVisionGate) {
+      setRobotStage('st-visual', 'running', `🛡️ Penyelamatan ${failedScenes.length} scene...`);
+      showBanner(
+        `🛡️ 3.5/5 • Gerbang Kualitas Menyelamatkan ${failedScenes.length} Scene yang Ditolak...`,
+        'Mencari ulang kandidat baru & menilai ulang ketat sebelum video diizinkan render',
+        76
+      );
+      for (const sc of failedScenes) {
+        const rescue = await selectStrictVerifiedVisualForScene(sc, state.project, state.settings, {
+          aspectRatio: state.project.format,
+          maxRounds: 2,
+          rejectCurrentUrl: true,
+          verifyWithVision: true,
+        });
+        totalRejectedCandidates += rescue.rejected || 0;
+      }
+      failedScenes = scenes.filter(s => !s.mediaUrl || (typeof s.directorScore === 'number' && s.directorScore < 7));
+    }
+
+    const scoredScenes = scenes.filter(s => typeof s.directorScore === 'number');
+    const avgDirScore = scoredScenes.length > 0
+      ? Number((scoredScenes.reduce((acc, s) => acc + s.directorScore, 0) / scoredScenes.length).toFixed(1))
+      : null;
+
+    if (wantVisionGate && scoredScenes.length > 0) {
+      if (failedScenes.length === 0) {
+        setRobotStage('st-visual', 'done', `🛡️ 100% Lolos (${avgDirScore}/10 • tolak ${totalRejectedCandidates})`);
+        toast(`🛡️ Seleksi Ketat Selesai: ${total}/${total} scene LOLOS Juri Vision (rata-rata ${avgDirScore}/10 • ${totalRejectedCandidates} kandidat meleset ditolak otomatis)!`);
       } else {
-        setRobotStage('st-visual', 'done', `✅ Presisi ${auditSum.avgScore}/10 (${auditSum.corrected} dikoreksi)`);
-        toast(`🧠 AI Visual Director: ${auditSum.finalPassed}/${auditSum.total} scene pas topik (rata-rata ${auditSum.avgScore}/10 • ${auditSum.corrected} scene meleset dikoreksi otomatis)!`);
+        setRobotStage('st-visual', '', `⚠️ ${total - failedScenes.length}/${total} Lolos (${failedScenes.length} Ditolak)`);
       }
     } else {
       const inetCount = scenes.filter(s => s.isInternetMedia).length;
       const vidCount = scenes.filter(s => s.mediaType === 'video').length;
+      setRobotStage('st-visual', 'done', `${inetCount}/${total} Visual Siap`);
       toast(`🌐 ${inetCount}/${total} scene segar diambil langsung dari Internet (${vidCount} video HD bergerak)!`);
     }
 
@@ -1332,12 +1369,24 @@ async function runFullRobot(autoRenderAndUpload = true) {
     await refreshThumbnail();
     await videoEngine.loadProject(state.project, state.videoMode);
 
+    // STRICT PRE-RENDER GATE: JANGAN PERNAH auto-render / auto-upload jika masih ada scene yang DITOLAK Juri (<7/10)!
+    if (autoRenderAndUpload && wantVisionGate && failedScenes.length > 0) {
+      setRobotStage('st-render', '', `⏸️ Ditahan (${failedScenes.length} Scene <7/10)`);
+      setRobotStage('st-upload', '', 'Menunggu Koreksi Scene');
+      hideBanner();
+      switchTab('studio');
+      toast(`🛡️ GERBANG KUALITAS AKTIF: ${failedScenes.length} scene masih ditolak Juri Vision (<7/10) — Render & Auto-Upload ditahan otomatis agar video tidak meleset! Klik "🧠 Seleksi Ketat" atau upload media pada scene bertanda merah di Tab 2.`);
+      return;
+    }
+
     if (!autoRenderAndUpload) {
       setRobotStage('st-render', 'done', 'Siap Review');
       setRobotStage('st-upload', '', 'Menunggu Klik');
       hideBanner();
       switchTab('studio');
-      toast('🤖 Robot selesai menyiapkan proyek! Silakan review lalu klik Render.');
+      toast(failedScenes.length > 0
+        ? `⚠️ Proyek siap direview, tapi ${failedScenes.length} scene ditolak Juri (<7/10). Perbaiki scene merah dulu sebelum Render!`
+        : '🤖 Robot selesai menyiapkan proyek (semua scene lolos seleksi ketat)! Silakan review lalu klik Render.');
       return;
     }
 
@@ -1391,6 +1440,10 @@ async function runFullRobot(autoRenderAndUpload = true) {
 
 // --- Render & Auto-Bundle Upload-Ready Package ---
 async function executeRender(mode, autoUploadIfStandalone = true) {
+  const rejectedCount = (state.project.scenes || []).filter(s => !s.mediaUrl || (typeof s.directorScore === 'number' && s.directorScore < 7)).length;
+  if (rejectedCount > 0 && autoUploadIfStandalone) {
+    toast(`⚠️ Perhatian: ${rejectedCount} scene masih berstatus Ditolak Juri (<7/10). Disarankan klik "🛡️ Seleksi Ketat" dulu agar hasil video maksimal!`);
+  }
   $('renderProgressCard').classList.remove('hidden');
   $('renderOutputBox').classList.add('hidden');
   $('btnRenderLong').disabled = true;
@@ -2187,15 +2240,16 @@ function renderCompactScenes() {
     const hasDirScore = typeof s.directorScore === 'number';
     const dirBadge = hasDirScore
       ? (s.directorScore >= 7
-        ? `<span class="badge badge-green" title="${(s.directorReason || '').replace(/"/g, '&quot;')}">✅ Pas ${s.directorScore}/10</span>`
-        : `<span class="badge badge-gold" style="background:rgba(239,68,68,0.18);color:#fca5a5;border-color:rgba(239,68,68,0.45);" title="${(s.directorReason || '').replace(/"/g, '&quot;')}">⚠️ Meleset ${s.directorScore}/10</span>`)
+        ? `<span class="badge badge-green" title="${(s.directorReason || '').replace(/"/g, '&quot;')}">🛡️ Lolos ${s.directorScore}/10</span>`
+        : `<span class="badge badge-gold" style="background:rgba(239,68,68,0.22);color:#fca5a5;border-color:rgba(239,68,68,0.65);" title="${(s.directorReason || '').replace(/"/g, '&quot;')}">🚫 Ditolak ${s.directorScore}/10</span>`)
       : '';
-    const diagText = s.directorReason || s.directorVisible || visionInfo?.sceneSummary || '';
+    const rejNote = s.rejectedCandidatesCount > 0 ? ` (tolak ${s.rejectedCandidatesCount} kandidat)` : '';
+    const diagText = (s.directorReason || s.directorVisible || visionInfo?.sceneSummary || '') + rejNote;
     const visionHint = diagText
       ? `<div style="font-size:10.5px;color:${hasDirScore && s.directorScore < 7 ? '#fca5a5' : '#67e8f9'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${diagText.replace(/"/g, '&quot;')}">🧠 ${diagText}</div>`
       : '';
     return `
-      <div class="compact-scene-card" style="${hasDirScore && s.directorScore < 7 ? 'border-color:rgba(239,68,68,0.45);' : ''}">
+      <div class="compact-scene-card" style="${hasDirScore && s.directorScore < 7 ? 'border-color:rgba(239,68,68,0.65);box-shadow:0 0 0 1px rgba(239,68,68,0.3);' : ''}">
         <div class="scene-thumb-box">${thumb}</div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:12px;">
           <strong>Scene ${idx + 1}</strong>
@@ -2207,9 +2261,9 @@ function renderCompactScenes() {
         <div style="font-size:11.5px;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${s.narration}</div>
         ${visionHint}
         <div class="btn-row" style="flex-wrap:wrap;">
-          <button class="btn btn-gold btn-sm btn-director-fix-vis" data-idx="${idx}" title="AI Director audit frame scene ini & koreksi otomatis jika meleset">🧠 Koreksi</button>
+          <button class="btn btn-gold btn-sm btn-director-fix-vis" data-idx="${idx}" title="Seleksi Ketat 5-6 kandidat baru via Juri AI Vision & tolak <7/10">🛡️ Seleksi Ketat</button>
           <button class="btn btn-ghost btn-sm btn-force-ai-vis" data-idx="${idx}" title="Buat langsung visual AI Cinema 100% sesuai kalimat scene ini">🎨 AI Pas</button>
-          <button class="btn btn-secondary btn-sm btn-reroll-vis" data-idx="${idx}" title="Cari ulang visual baru">🔄</button>
+          <button class="btn btn-secondary btn-sm btn-reroll-vis" data-idx="${idx}" title="Cari ulang kandidat baru (lolos seleksi Vision)">🔄</button>
           <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
             📁
             <input type="file" accept="video/mp4,video/webm,image/*" class="hidden input-one-media" data-idx="${idx}" />
@@ -2224,25 +2278,38 @@ function renderCompactScenes() {
     btn.disabled = true;
     btn.textContent = '⏳';
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
-    const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
+    const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim() && state.settings.aiProvider === 'gemini');
     const wantStrictPrecision = $('chkStrictVisualPrecision') ? !!$('chkStrictVisualPrecision').checked : true;
     const sc = state.project.scenes[idx];
     if (sc && !sc.topicContext) sc.topicContext = state.project.topic;
-    const vis = await fetchSceneVisual(sc, state.settings, state.project.format, {
-      isLocalServer,
-      marketCode: state.project.marketCode,
-      saveToLocalBroll: false,
-      verifyWithVision: wantVisionVerify,
-      strictPrecision: wantStrictPrecision,
-      forceAiOnly,
-    });
-    if (vis.url) {
-      sc.mediaUrl = vis.url;
-      sc.mediaType = vis.type;
-      sc.mediaSource = vis.source || '';
-      sc.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI PRESISI');
-      sc.isInternetMedia = true;
-      if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
+
+    if (!forceAiOnly && wantVisionVerify) {
+      const sel = await selectStrictVerifiedVisualForScene(sc, state.project, state.settings, {
+        aspectRatio: state.project.format,
+        maxRounds: 3,
+        rejectCurrentUrl: true,
+        verifyWithVision: true,
+      });
+      toast(sel.passed
+        ? `🛡️ Scene ${idx + 1} LOLOS Seleksi Ketat (${sel.score ?? '?'}/10 • tolak ${sel.rejected || 0} kandidat)!`
+        : `🚫 Scene ${idx + 1} belum lolos ≥7/10 setelah ${sel.rounds} putaran (skor ${sel.score}/10). Coba klik 🛡️ Seleksi Ketat lagi atau upload foto/video.`);
+    } else {
+      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, {
+        isLocalServer,
+        marketCode: state.project.marketCode,
+        saveToLocalBroll: false,
+        verifyWithVision: wantVisionVerify,
+        strictPrecision: wantStrictPrecision,
+        forceAiOnly,
+      });
+      if (vis.url) {
+        sc.mediaUrl = vis.url;
+        sc.mediaType = vis.type;
+        sc.mediaSource = vis.source || '';
+        sc.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI PRESISI');
+        sc.isInternetMedia = true;
+        if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
+      }
     }
     renderAllViews();
     videoEngine.loadProject(state.project, state.videoMode);
@@ -2253,25 +2320,24 @@ function renderCompactScenes() {
   container.querySelectorAll('.btn-director-fix-vis').forEach(btn => btn.addEventListener('click', async () => {
     const idx = Number(btn.dataset.idx);
     if (!state.settings.aiApiKey?.trim()) {
-      toast('Isi Gemini API Key di ⚙️ Pengaturan Robot agar AI Visual Director bisa mengoreksi scene.');
+      toast('Isi Gemini API Key di ⚙️ Pengaturan Robot agar Juri Seleksi Ketat AI Vision bisa bekerja.');
       return;
     }
     btn.disabled = true;
-    btn.textContent = '⏳ Audit...';
+    btn.textContent = '⏳ Seleksi...';
     try {
-      const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
       const sc = state.project.scenes[idx];
-      const res = await selfCorrectSceneVisual(sc, state.project, state.settings, { isLocalServer, maxAttempts: 2 });
+      const res = await selfCorrectSceneVisual(sc, state.project, state.settings, { forceReplace: true, maxRounds: 3 });
       renderAllViews();
       videoEngine.loadProject(state.project, state.videoMode);
-      toast(res.corrected
-        ? `🧠 Scene ${idx + 1} dikoreksi otomatis! Skor baru: ${res.score}/10 (${sc.directorReason || 'sudah pas'})`
-        : `✅ Scene ${idx + 1} dinilai ${res.score}/10 — ${sc.directorReason || 'sudah sesuai narasi'}`);
+      toast(res.passed
+        ? `🛡️ Scene ${idx + 1} LOLOS Seleksi Ketat! Skor baru: ${res.score}/10 (menolak ${res.rejected || 0} kandidat meleset)`
+        : `🚫 Scene ${idx + 1} masih di bawah 7/10 (${res.score}/10) — ${sc.directorReason || 'coba klik ulang atau upload media sendiri'}`);
     } catch (err) {
-      toast(`Koreksi scene gagal: ${err.message}`);
+      toast(`Seleksi scene gagal: ${err.message}`);
     } finally {
       btn.disabled = false;
-      btn.textContent = '🧠 Koreksi';
+      btn.textContent = '🛡️ Seleksi Ketat';
     }
   }));
 
@@ -2813,22 +2879,24 @@ function bindAllEvents() {
   if ($('btnAuditAutoCorrectScenes')) {
     $('btnAuditAutoCorrectScenes').addEventListener('click', async () => {
       if (!state.settings.aiApiKey?.trim() || state.settings.aiProvider !== 'gemini') {
-        toast('Masukkan Gemini API Key di ⚙️ Pengaturan Robot agar AI Visual Director bisa mengaudit & mengoreksi semua scene.');
+        toast('Masukkan Gemini API Key di ⚙️ Pengaturan Robot agar Juri Seleksi Ketat AI Vision bisa mengaudit & menyeleksi ulang semua scene.');
         return;
       }
       const btn = $('btnAuditAutoCorrectScenes');
       btn.disabled = true;
-      btn.textContent = '⏳ Mengaudit Scene...';
+      btn.textContent = '⏳ Seleksi Ketat...';
       try {
         const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
         const auditSum = await auditAndAutoCorrectAllScenes(state.project, state.settings, {
           isLocalServer,
-          maxAttempts: 2,
+          forceReaudit: true,
+          maxRounds: 3,
           onProgress: ({ index, total, phase }) => {
             const pct = Math.round(((index + 1) / Math.max(1, total)) * 100);
+            const label = phase === 'corrected' ? 'Menyeleksi Ulang Ketat' : (phase === 'failed' ? 'Menolak Kandidat Meleset' : 'Mengaudit');
             showBanner(
-              `🧠 AI Visual Director ${phase === 'corrected' ? 'Mengoreksi' : 'Mengaudit'} Scene ${index + 1}/${total}...`,
-              'Menilai frame asli vs Topik & Narasi (0–10) lalu mengganti scene meleset otomatis',
+              `🛡️ Juri AI Vision ${label} Scene ${index + 1}/${total}...`,
+              'Membandingkan 5-6 kandidat nyata per scene & menolak semua yang <7/10',
               pct
             );
           },
@@ -2836,13 +2904,13 @@ function bindAllEvents() {
         hideBanner();
         renderAllViews();
         videoEngine.loadProject(state.project, state.videoMode);
-        toast(`🧠 Audit & Koreksi Selesai: ${auditSum.finalPassed}/${auditSum.total} scene pas (rata-rata ${auditSum.avgScore}/10 • ${auditSum.corrected} scene meleset diperbaiki otomatis)!`);
+        toast(`🛡️ Seleksi Ketat Selesai: ${auditSum.finalPassed}/${auditSum.total} scene LOLOS (rata-rata ${auditSum.avgScore}/10 • ${auditSum.corrected} diperbaiki • ${auditSum.totalRejected || 0} kandidat ditolak)!`);
       } catch (err) {
         hideBanner();
-        toast(`Audit Director gagal: ${err.message}`);
+        toast(`Seleksi ketat gagal: ${err.message}`);
       } finally {
         btn.disabled = false;
-        btn.textContent = '🧠 Audit & Koreksi Semua Scene';
+        btn.textContent = '🛡️ Seleksi Ketat Semua Scene';
       }
     });
   }
@@ -2850,22 +2918,31 @@ function bindAllEvents() {
   $('btnFetchAllVisuals').addEventListener('click', async () => {
     let done = 0;
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
-    const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim());
-    await runParallelPool(state.project.scenes, 3, async (sc, i) => {
+    const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim() && state.settings.aiProvider === 'gemini');
+    await runParallelPool(state.project.scenes, wantVisionVerify ? 2 : 3, async (sc, i) => {
       if (!sc.topicContext) sc.topicContext = state.project.topic;
-      const wantStrictPrecision = $('chkStrictVisualPrecision') ? !!$('chkStrictVisualPrecision').checked : true;
-      const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, marketCode: state.project.marketCode, saveToLocalBroll: false, verifyWithVision: wantVisionVerify, strictPrecision: wantStrictPrecision });
-      if (vis.url) {
-        sc.mediaUrl = vis.url;
-        sc.mediaType = vis.type;
-        sc.mediaSource = vis.source || '';
-        sc.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI CINEMA');
-        sc.isInternetMedia = true;
-        if (vis.visionInfo) state.brollVisionIndex[vis.url] = vis.visionInfo;
-        if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url;
+      if (wantVisionVerify) {
+        await selectStrictVerifiedVisualForScene(sc, state.project, state.settings, {
+          aspectRatio: state.project.format,
+          maxRounds: 3,
+          rejectCurrentUrl: true,
+          verifyWithVision: true,
+        });
+        if (i === 0 && sc.mediaUrl && sc.mediaType === 'image') state.project.thumbnail.bgImageUrl = sc.mediaUrl;
+      } else {
+        const wantStrictPrecision = $('chkStrictVisualPrecision') ? !!$('chkStrictVisualPrecision').checked : true;
+        const vis = await fetchSceneVisual(sc, state.settings, state.project.format, { isLocalServer, marketCode: state.project.marketCode, saveToLocalBroll: false, verifyWithVision: false, strictPrecision: wantStrictPrecision });
+        if (vis.url) {
+          sc.mediaUrl = vis.url;
+          sc.mediaType = vis.type;
+          sc.mediaSource = vis.source || '';
+          sc.mediaBadge = vis.sourceBadge || (vis.type === 'video' ? '🌐 INTERNET HD' : '🎨 AI CINEMA');
+          sc.isInternetMedia = true;
+          if (i === 0 && vis.type === 'image') state.project.thumbnail.bgImageUrl = vis.url;
+        }
       }
       done++;
-      showBanner(`🔄 Melacak & Mengunduh Visual Internet (${done}/${state.project.scenes.length})...`, sc.stockKeyword, Math.round((done / state.project.scenes.length) * 100));
+      showBanner(`🛡️ Seleksi Ketat Visual Baru (${done}/${state.project.scenes.length})...`, sc.stockKeyword, Math.round((done / state.project.scenes.length) * 100));
     });
     hideBanner();
     renderAllViews();
