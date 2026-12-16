@@ -890,7 +890,7 @@ CRITICAL 2026 YOUTUBE FAST-MONETIZATION, RETENTION & VISUAL-DIRECTION RULES:
 2. HIGH-RETENTION NARRATIVE ARC: Scene 1 (0–3s instant hook matching the persona — zero stiff "welcome back" intro) -> Mid scenes (escalating curiosity + open-loop bridge so viewers never swipe away) -> Final Scene (memorable payoff + natural engagement cue).
 3. STRICT LITERAL VISUAL PRECISION (ZERO OFF-TOPIC SCENES & ZERO ABSTRACT VISUAL QUERIES!): Every scene's "visualPrompt", "requiredSubjects", "wikiEntities", "stockKeyword", and "stockQueries" MUST literally depict a CONCRETE PHOTOGRAPHABLE PHYSICAL SUBJECT (real people, real objects, real places, real actions a camera can capture) that matches BOTH the main Topic AND the exact sentence spoken in THAT scene!
    - CRITICAL: NEVER put abstract concepts like "sensory marketing", "consumer psychology", "customer loyalty", "Pemasaran sensorik", "Psikologi konsumen", "Loyalitas pelanggan", "snowball effect", or "hidden pattern" in "wikiEntities" or "stockQueries"! ALWAYS translate abstract ideas into LITERAL VISIBLE SCENES (e.g., instead of "Psikologi konsumen", write "Indonesian coffee shop customers smiling", "Kedai kopi", "Barista espresso", "Warm cafe interior")!
-   - NEVER use vague/generic filler scenes (like random skyscrapers, empty office, or unrelated people walking) unless the narration literally talks about them! Every scene MUST show a DISTINCT concrete moment/subject, with 2–4 literal English nouns in "requiredSubjects".
+   - NEVER use vague/generic filler scenes (like random skyscrapers, empty office, or unrelated people walking) unless the narration literally talks about them! Every scene MUST show a DISTINCT concrete moment/subject with DIFFERENT "stockKeyword" and "wikiEntities" from previous scenes so consecutive scenes never look repetitive, with 2–4 literal English nouns in "requiredSubjects".
 4. CLEAN SPOKEN TEXT ONLY: Narration must contain ONLY clean spoken words (no **bold**, no #hashtags, no [music] cues).
 5. NEVER include fake placeholder URLs like [Insert Link] or duplicate timestamps in descriptions.${kidsRule}
 ${langRule}`;
@@ -1007,7 +1007,7 @@ Return strictly valid JSON with this exact shape:
       }
 
       return {
-        source: `${settings.aiProvider.toUpperCase()} AI (${aiResult.__usedModel || settings.aiModel || 'gemini-3.5-flash-lite'})`,
+        source: `${settings.aiProvider.toUpperCase()} AI (${aiResult.__usedModel || settings.aiModel || 'gemini-3.1-flash-lite'})`,
         algorithmAudit: finalAudit,
         topicBrief: aiResult.topicBrief || null,
         strategy: aiResult.strategy || {},
@@ -1350,7 +1350,6 @@ const VERIFIED_DOCUMENTARY_PHOTOS = [
   { id: 'photo-1516589178581-6cd7833ae3b2', tags: 'happy family lifestyle love warm candid smiling people home' },
   { id: 'photo-1474511320723-9a56873867b5', tags: 'cute fox wildlife animal forest nature story fable creature' },
   { id: 'photo-1558642452-9d2a7deb7f62', tags: 'honeybee flower bee nature macro honey pollination animal science' },
-  { id: 'photo-1507525428034-b723cf961d3e', tags: 'tropical beach ocean waves coast island paradise nature freedom' },
 ];
 
 // Persistent Anti-Duplicate Visual Memory (survives page reloads + synchronous reservation prevents parallel race duplicates!)
@@ -3428,7 +3427,10 @@ async function harvestVisualCandidatesForScene(scene, settings, aspectRatio = '1
       const localList = [];
       for (const qTry of entityQueries.slice(0, 3)) {
         try {
-          const cleanQ = `${qTry} -engraving -painting -drawing -illustration -poster -map -logo -coat`;
+          const isAnimScene = scene.visualStyle === 'animation-3d';
+          const cleanQ = isAnimScene
+            ? `${qTry} -engraving -map -logo -coat`
+            : `${qTry} -engraving -painting -drawing -illustration -poster -map -logo -coat`;
           const api = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent('filetype:bitmap ' + cleanQ)}&gsrnamespace=6&gsrlimit=14&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=${Math.max(width, 1280)}&format=json&origin=*`;
           const data = await fetchWikimediaApiJson(api, 7500);
           if (!data?.query?.pages) continue;
@@ -3683,7 +3685,7 @@ Return strictly valid JSON:
       }
       if (res.status === 429 || res.status === 503) {
         // Gentle backoff then seamlessly try alternate live model (separate RPM quota bucket!)
-        await new Promise(r => setTimeout(r, 1800));
+        await new Promise(r => setTimeout(r, 2200));
         continue;
       }
       if (res.status !== 404) break;
@@ -3695,12 +3697,15 @@ Return strictly valid JSON:
 
 async function materializeWinningCandidate(cand) {
   if (!cand) return null;
-  if (cand.needsBlobDownload && /^https:\/\//i.test(cand.url)) {
+  // v6.4 ZERO-TAINT GUARANTEE: Materialize remote HTTPS images (Wikimedia, Wikipedia, Unsplash) & videos into clean same-origin Blob URLs
+  // so HTML5 Canvas captureStream() & Thumbnail toBlob() NEVER fail CORS taint or drop frames on Wikimedia 429!
+  const shouldDownloadBlob = (cand.needsBlobDownload || cand.type === 'image') && /^https:\/\//i.test(cand.url);
+  if (shouldDownloadBlob) {
     try {
       const res = await proxyFetch(cand.url, { timeoutMs: 18000 });
       if (res.ok) {
         const blob = await res.blob();
-        if (blob.size > 4000) {
+        if (blob && blob.size > 3000) {
           return {
             url: URL.createObjectURL(blob),
             type: cand.type,
@@ -3710,8 +3715,23 @@ async function materializeWinningCandidate(cand) {
           };
         }
       }
+      // Retry via backend proxy if direct fetch got blocked by CORS/429
+      const proxied = await proxyFetch(cand.url, { timeoutMs: 18000, forceProxy: true });
+      if (proxied.ok) {
+        const pBlob = await proxied.blob();
+        if (pBlob && pBlob.size > 3000) {
+          return {
+            url: URL.createObjectURL(pBlob),
+            type: cand.type,
+            source: cand.source,
+            sourceBadge: cand.sourceBadge,
+            reserveKey: cand.reserveKey || cand.url,
+          };
+        }
+      }
     } catch {}
-    return null;
+    // Only fail hard for videos that explicitly required blob download; for images allow direct fallback so selection never breaks
+    if (cand.needsBlobDownload && cand.type === 'video') return null;
   }
   return {
     url: cand.url,

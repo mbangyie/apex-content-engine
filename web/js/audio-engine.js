@@ -48,6 +48,18 @@ export function cleanNarrationForSpeech(rawText) {
 }
 
 let multilangTtsDownUntil = 0;
+let multilangConsecutiveFails = 0;
+let sharedMeasureOfflineCtx = null;
+
+function getSharedMeasureOfflineCtx() {
+  const Ctor = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (Ctor) {
+    if (!sharedMeasureOfflineCtx) sharedMeasureOfflineCtx = new Ctor(1, 1, 22050);
+    return sharedMeasureOfflineCtx;
+  }
+  const LiveCtor = window.AudioContext || window.webkitAudioContext;
+  return LiveCtor ? new LiveCtor() : null;
+}
 
 export async function synthesizeVoiceover(text, settings, langCode = 'en') {
   const provider = settings.ttsProvider || 'multilang';
@@ -99,32 +111,40 @@ export async function synthesizeVoiceover(text, settings, langCode = 'en') {
     return { blob, url: URL.createObjectURL(blob), duration, provider: 'OpenAI TTS-HD' };
   }
 
-  // 3. Cloud & Local Multi-Language Neural-Style TTS (.MP3 — works online on Netlify + locally in 8 languages!)
+  // 3. Cloud & Local Multi-Language Neural-Style TTS (.MP3 — works online on Cloudflare Pages + locally in 8 languages!)
   if ((provider === 'multilang' || langCode !== 'en') && Date.now() >= multilangTtsDownUntil) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 9500);
-    try {
-      const res = await fetch('/api/tts/multilang', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: ctrl.signal,
-        body: JSON.stringify({ text: cleanText, lang: langCode || 'en' }),
-      });
-      clearTimeout(timer);
-      if (res.ok) {
-        const blob = await res.blob();
-        if (blob.size > 600) {
-          const duration = await measureAudioBlobDuration(blob);
-          return { blob, url: URL.createObjectURL(blob), duration, provider: `Cloud Multi-Lang (${langCode.toUpperCase()})` };
+    const maxAttempts = langCode !== 'en' ? 2 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      try {
+        const res = await fetch('/api/tts/multilang', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({ text: cleanText, lang: langCode || 'en' }),
+        });
+        clearTimeout(timer);
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob.size > 600) {
+            multilangConsecutiveFails = 0;
+            const duration = await measureAudioBlobDuration(blob);
+            return { blob, url: URL.createObjectURL(blob), duration, provider: `Cloud Multi-Lang (${langCode.toUpperCase()})` };
+          }
         }
+      } catch {
+        clearTimeout(timer);
       }
-      multilangTtsDownUntil = Date.now() + 120000;
-    } catch {
-      clearTimeout(timer);
-      multilangTtsDownUntil = Date.now() + 120000;
+      if (attempt + 1 < maxAttempts) await new Promise(r => setTimeout(r, 700));
     }
-    // CRITICAL FIX: If Cloud Multi-Lang TTS fails/rate-limits on PC, seamlessly fall through to 100% guaranteed Windows Local WAV below!
-    console.warn('Cloud Multi-Lang TTS unavailable, switching instantly to Local Windows WAV...');
+    multilangConsecutiveFails++;
+    if (multilangConsecutiveFails >= 2) {
+      multilangTtsDownUntil = Date.now() + 45000;
+      multilangConsecutiveFails = 0;
+    }
+    // Seamless fallback to Local Windows WAV if Cloud Multi-Lang TTS is temporarily unreachable
+    console.warn('Cloud Multi-Lang TTS unavailable, switching to fallback voice...');
   }
 
   // 4. Built-in Windows Local SAPI TTS (100% Offline, Free, Real WAV Audio!)
@@ -159,16 +179,39 @@ export async function synthesizeVoiceover(text, settings, langCode = 'en') {
 }
 
 export async function measureAudioBlobDuration(blob) {
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  // Fast, hardware-free duration measurement using OfflineAudioContext + <audio> fallback + strict 4s timeout
+  // (NEVER hits Android Chrome's 6-AudioContext limit and NEVER hangs in background tabs!)
+  const viaAudioEl = () => new Promise(resolve => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('audio');
+    a.preload = 'metadata';
+    const done = val => {
+      clearTimeout(t);
+      try { a.src = ''; URL.revokeObjectURL(url); } catch {}
+      resolve(val);
+    };
+    const t = setTimeout(() => done(null), 3000);
+    a.onloadedmetadata = () => done(Number.isFinite(a.duration) && a.duration > 0.2 ? Math.round(a.duration * 100) / 100 : null);
+    a.onerror = () => done(null);
+    a.src = url;
+  });
+
   try {
-    const arrayBuffer = await blob.arrayBuffer();
-    const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
-    return Math.round(audioBuffer.duration * 100) / 100;
-  } catch {
-    return 5.0;
-  } finally {
-    await ctx.close();
-  }
+    const ctx = getSharedMeasureOfflineCtx();
+    if (ctx) {
+      const arrayBuffer = await blob.arrayBuffer();
+      const audioBuffer = await Promise.race([
+        ctx.decodeAudioData(arrayBuffer.slice(0)),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('decode timeout')), 4000)),
+      ]);
+      if (audioBuffer && Number.isFinite(audioBuffer.duration) && audioBuffer.duration > 0.2) {
+        return Math.round(audioBuffer.duration * 100) / 100;
+      }
+    }
+  } catch {}
+
+  const elDur = await viaAudioEl();
+  return elDur || 5.0;
 }
 
 export async function decodeAudioUrl(audioCtx, url) {

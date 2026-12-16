@@ -9,6 +9,7 @@ import {
   createVoiceMasterChain,
   decodeAudioUrl,
 } from './audio-engine.js';
+import { proxyFetch } from './ai-engine.js';
 
 export const COLOR_GRADES = [
   { id: 'natural-cinema', name: 'Natural Cinema (Rich & Lifelike)', filter: 'contrast(1.06) saturate(1.12) brightness(0.98)' },
@@ -324,7 +325,9 @@ export class VideoStudioEngine {
     this.rebuildTimelineSlots();
     this.cues = buildTimedSubtitles(
       this.activeScenes,
-      project.subtitle?.wordsPerChunk || (aspect === '9:16' ? 3 : 5)
+      aspect === '9:16'
+        ? Math.min(3, project.subtitle?.wordsPerChunk || 3)
+        : (project.subtitle?.wordsPerChunk || 5)
     );
 
     // STRICT 1-DECODER SEQUENTIAL POSTER PREP:
@@ -349,19 +352,39 @@ export class VideoStudioEngine {
     this.renderFrame(Math.min(this.currentTime, Math.max(0, this.totalDuration - 0.05)));
   }
 
-  preloadImage(url) {
-    if (!url) return Promise.resolve(null);
-    if (this.imageCache.has(url)) return Promise.resolve(this.imageCache.get(url));
-    return new Promise(resolve => {
+  async preloadImage(url) {
+    if (!url) return null;
+    if (this.imageCache.has(url)) return this.imageCache.get(url);
+
+    const loadImgEl = src => new Promise(resolve => {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        this.imageCache.set(url, img);
-        resolve(img);
-      };
-      img.onerror = () => resolve(null);
-      img.src = url;
+      if (!src.startsWith('blob:') && !src.startsWith('data:')) img.crossOrigin = 'anonymous';
+      const timer = setTimeout(() => resolve(null), 8000);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); resolve(null); };
+      img.src = src;
     });
+
+    let img = await loadImgEl(url);
+    // v6.4 CORS-Safe Auto-Proxy Fallback: guarantees Canvas captureStream() NEVER taints or falls back to blank grid!
+    if (!img && /^https:\/\//i.test(url)) {
+      try {
+        const res = await proxyFetch(url, { timeoutMs: 11000, forceProxy: true });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob && blob.size > 2000) {
+            const blobUrl = URL.createObjectURL(blob);
+            img = await loadImgEl(blobUrl);
+            setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch {} }, 1500);
+          }
+        }
+      } catch {}
+    }
+    if (img && img.width > 0 && img.height > 0) {
+      this.imageCache.set(url, img);
+      return img;
+    }
+    return null;
   }
 
   async preloadVideoPoster(url) {
@@ -439,10 +462,10 @@ export class VideoStudioEngine {
           drewVisual = this.drawOrganicMedia(ctx, freezeCanvas, freezeCanvas.width, freezeCanvas.height, w, h, motionMode, progress, t, intensity);
         }
       }
-      if (drewVisual && gradeObj.id === 'warm-gold') {
+      if (drewVisual && gradeObj.id === 'dark-gold') {
         ctx.fillStyle = 'rgba(245, 158, 11, 0.06)';
         ctx.fillRect(0, 0, w, h);
-      } else if (drewVisual && gradeObj.id === 'moody-teal') {
+      } else if (drewVisual && gradeObj.id === 'teal-orange') {
         ctx.fillStyle = 'rgba(6, 182, 212, 0.07)';
         ctx.fillRect(0, 0, w, h);
       }
@@ -793,7 +816,9 @@ export class VideoStudioEngine {
     const aspect = this.canvas.height > this.canvas.width ? '9:16' : '16:9';
     this.cues = buildTimedSubtitles(
       this.activeScenes,
-      this.project?.subtitle?.wordsPerChunk || (aspect === '9:16' ? 3 : 5)
+      aspect === '9:16'
+        ? Math.min(3, this.project?.subtitle?.wordsPerChunk || 3)
+        : (this.project?.subtitle?.wordsPerChunk || 5)
     );
 
     // Decode or synthesize BGM

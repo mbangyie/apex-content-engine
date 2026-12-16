@@ -1191,8 +1191,9 @@ async function runFullRobot(autoRenderAndUpload = true) {
     state.project.thumbnail = {
       ...state.project.thumbnail,
       headline: blueprint.seo?.thumbnailHeadline || state.project.topic.split(' ').slice(0, 4).join(' ').toUpperCase(),
-      subtext: blueprint.seo?.thumbnailSubtext || '95% MISS THIS',
-      badge: blueprint.seo?.thumbnailBadge || '2026 SHIFT',
+      subtext: blueprint.seo?.thumbnailSubtext || (activeLang === 'id' ? '95% BELUM TAHU' : '95% MISS THIS'),
+      badge: blueprint.seo?.thumbnailBadge || (activeLang === 'id' ? 'FAKTA 2026' : '2026 SHIFT'),
+      bgImageUrl: '',
     };
     const nicheObj = HIGH_RPM_NICHES.find(n => n.id === state.project.nicheId);
     if (nicheObj) state.project.bgmStyle = nicheObj.bgmStyle;
@@ -1360,6 +1361,15 @@ async function runFullRobot(autoRenderAndUpload = true) {
       const vidCount = scenes.filter(s => s.mediaType === 'video').length;
       setRobotStage('st-visual', 'done', `${inetCount}/${total} Visual Siap`);
       toast(`🌐 ${inetCount}/${total} scene segar diambil langsung dari Internet (${vidCount} video HD bergerak)!`);
+    }
+
+    // Auto-pick best passed image scene for High-CTR Thumbnail background (never leave stale/blank thumbnail!)
+    const bestThumbScene = scenes
+      .filter(s => s.mediaUrl && s.mediaType === 'image' && s.selectionPassed !== false)
+      .sort((a, b) => (b.directorScore || 0) - (a.directorScore || 0))[0]
+      || scenes.find(s => s.mediaUrl && s.mediaType === 'image');
+    if (bestThumbScene?.mediaUrl) {
+      state.project.thumbnail.bgImageUrl = bestThumbScene.mediaUrl;
     }
 
     // STAGE 4: YPP Monetization Shield Auto-Sanitize + Chapters + Thumbnail
@@ -2461,7 +2471,7 @@ async function loadExportsLibrary() {
     const res = await fetch('/api/exports');
     const data = await res.json();
     if (data.exportsDir) $('exportsPathHint').textContent = `Lokasi simpan: ${data.exportsDir}`;
-    const files = (data.files || []).filter(f => /\.(webm|mp4|png)$/i.test(f.name));
+    const files = (data.files || []).filter(f => /\.(webm|mp4|png|jpe?g)$/i.test(f.name));
     if (files.length === 0) {
       shelf.innerHTML = '<div class="empty-state-sm">Belum ada video hasil render. Jalankan Robot Autopilot!</div>';
       return;
@@ -2487,7 +2497,11 @@ async function loadExportsLibrary() {
 }
 
 async function refreshThumbnail() {
-  await renderThumbnailCanvas($('thumbnailCanvas'), state.project.thumbnail);
+  await renderThumbnailCanvas($('thumbnailCanvas'), {
+    ...state.project.thumbnail,
+    language: state.project.language,
+    marketCode: state.project.marketCode,
+  });
 }
 
 function switchTab(tabName) {
@@ -2598,7 +2612,7 @@ function bindAllEvents() {
   if ($('chkMadeForKids')) {
     $('chkMadeForKids').addEventListener('change', e => {
       state.project.madeForKids = !!e.target.checked;
-      renderMonetizationCompliance();
+      renderVideoSummary();
       toast(e.target.checked
         ? '🧸 COPPA Khusus Anak AKTIF: Filter ramah anak ketat aktif & komentar otomatis disesuaikan.'
         : '🌎 Target Umum / Semua Umur AKTIF: Iklan personalisasi penuh & Pinned Comment aktif.');
@@ -2919,7 +2933,7 @@ function bindAllEvents() {
     let done = 0;
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     const wantVisionVerify = !!($('chkVisionVerifyInternet')?.checked && state.settings.aiApiKey?.trim() && state.settings.aiProvider === 'gemini');
-    await runParallelPool(state.project.scenes, wantVisionVerify ? 2 : 3, async (sc, i) => {
+    await runParallelPool(state.project.scenes, wantVisionVerify ? 1 : 3, async (sc, i) => {
       if (!sc.topicContext) sc.topicContext = state.project.topic;
       if (wantVisionVerify) {
         await selectStrictVerifiedVisualForScene(sc, state.project, state.settings, {
@@ -2997,7 +3011,12 @@ function bindAllEvents() {
     });
   }
   $('seoDescriptionInput').addEventListener('input', e => { state.project.seo.description = e.target.value; });
-  $('btnDownloadThumb').addEventListener('click', () => $('thumbnailCanvas').toBlob(b => downloadBlob(b, `${sanitizeSlug(state.project.name)}_thumb.png`), 'image/png'));
+  $('btnDownloadThumb').addEventListener('click', () => {
+    $('thumbnailCanvas').toBlob(b => {
+      if (b) downloadBlob(b, `${sanitizeSlug(state.project.name)}_thumb.png`);
+      else toast('⚠️ Gagal mengekspor thumbnail — coba klik Refresh Thumbnail dulu.');
+    }, 'image/png');
+  });
   $('btnDownloadSrt').addEventListener('click', () => {
     const cues = buildTimedSubtitles(state.project.scenes, state.project.subtitle.wordsPerChunk);
     downloadBlob(new Blob([exportSRT(cues)], { type: 'text/plain;charset=utf-8' }), `${sanitizeSlug(state.project.name)}.srt`);
