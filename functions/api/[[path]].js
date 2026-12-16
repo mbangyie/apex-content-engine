@@ -1,4 +1,4 @@
-// Cloudflare Pages Catch-All API Bridge for APEX Content Robot v5.3
+// Cloudflare Pages Catch-All API Bridge for APEX Content Robot v6.4 PRO
 // Handles: /api/health, /api/trends, /api/competitor, /api/tts/multilang, /api/proxy, /api/youtube/cloud-upload
 
 const ALLOWED_PROXY_HOSTS = new Set([
@@ -100,15 +100,33 @@ async function fetchTimed(targetUrl, options = {}, timeoutMs = 4200) {
 
 async function fetchSuggestions(query, gl = 'US', hl = 'en', source = 'yt') {
   const ds = source === 'yt' ? '&ds=yt' : '';
-  const url = `https://suggestqueries.google.com/complete/search?client=firefox${ds}&hl=${encodeURIComponent(hl)}&gl=${encodeURIComponent(gl)}&q=${encodeURIComponent(query)}`;
-  try {
-    const res = await fetchTimed(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } }, 3800);
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.[1]) ? data[1] : [];
-  } catch {
-    return [];
+  const region = gl && gl.length === 2 ? gl.toUpperCase() : 'US';
+  const lang = hl && hl.length >= 2 ? hl.slice(0, 2).toLowerCase() : 'en';
+  const mkt = region === 'ID' ? 'id-ID' : `${lang}-${region}`;
+  const urls = [
+    `https://suggestqueries.google.com/complete/search?client=firefox${ds}&hl=${encodeURIComponent(lang)}&gl=${encodeURIComponent(region)}&q=${encodeURIComponent(query)}`,
+    `https://suggestqueries.google.com/complete/search?client=chrome${ds}&hl=${encodeURIComponent(lang)}&gl=${encodeURIComponent(region)}&q=${encodeURIComponent(query)}`,
+    `https://api.bing.com/osjson.aspx?query=${encodeURIComponent(query)}&market=${encodeURIComponent(mkt)}`,
+  ];
+  for (const url of urls) {
+    try {
+      const res = await fetchTimed(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept': 'application/json, text/javascript, */*; q=0.01',
+          'Accept-Language': `${mkt},${lang};q=0.9,en;q=0.7`,
+        },
+      }, 3600);
+      if (!res.ok) continue;
+      const rawText = await res.text();
+      if (!rawText || rawText.trim()[0] !== '[') continue;
+      const data = JSON.parse(rawText);
+      if (Array.isArray(data?.[1]) && data[1].length > 0) {
+        return data[1].map(x => String(x || '').trim()).filter(Boolean);
+      }
+    } catch {}
   }
+  return [];
 }
 
 function decodeXml(str = '') {
@@ -295,7 +313,7 @@ export async function onRequest(context) {
       ok: true,
       mode: 'cloud',
       region: 'Cloudflare Pages',
-      engine: 'APEX Cloud Edge v6.2 PRO',
+      engine: 'APEX Cloud Edge v6.4 PRO',
       voices: [],
     });
   }
@@ -411,7 +429,7 @@ export async function onRequest(context) {
       const headers = new Headers();
       const isWikiHost = parsed.hostname.endsWith('wikimedia.org') || parsed.hostname.endsWith('wikipedia.org');
       headers.set('User-Agent', isWikiHost
-        ? 'APEXContentEngine/6.2 (https://apex-content-engine.pages.dev)'
+        ? 'APEXContentEngine/6.4 (https://apex-content-engine.pages.dev)'
         : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36');
       if (payload.headers && typeof payload.headers === 'object') {
         for (const [k, v] of Object.entries(payload.headers)) {
