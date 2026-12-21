@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="APEX Robot" />
-  <title>APEX Content Robot v6.4 PRO — Strict Vision Gatekeeper & Zero-Taint Cinema Engine</title>
+  <title>APEX Content Robot v6.5 PRO — Moving HD Video & Safe Auto-Remix Studio</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
@@ -24,7 +24,7 @@
         <div class="brand-logo">🤖</div>
         <div>
           <h1>APEX ROBOT</h1>
-          <span class="brand-sub">Strict Vision Gatekeeper v6.4 PRO</span>
+          <span class="brand-sub">Moving Video &amp; Safe Remix v6.5 PRO</span>
         </div>
       </div>
 
@@ -108,7 +108,7 @@
       <section class="tab-panel active" id="tab-robot">
         <div class="hero-card">
           <div class="hero-header">
-            <span class="eyebrow">APEX STUDIO v6.4 PRO • 🛡️ SELEKSI KETAT AI VISION • 🎯 ZERO-TAINT CINEMA RENDER • ⏰ WAKTU EMAS PRESISI</span>
+            <span class="eyebrow">APEX STUDIO v6.5 PRO • 🎬 PRIORITAS VIDEO BERGERAK HD • ♻️ SAFE RE-UPLOAD &amp; AUTO-REMIX YPP • 🛡️ JURI AI VISION</span>
             <h2>Pabrik Konten Viral Otomatis — Siap Tempur Indonesia & Luar Negeri</h2>
             <p>Cukup 1 klik — pilih target <strong>🇮🇩 Indonesia</strong> atau <strong>🇺🇸 Luar Negeri</strong>, tentukan genre (Bisnis, AI, Fakta Viral, Komedi Lucu, Animasi 3D, atau Dongeng Anak) + karakter narasi retensi tinggi. Robot otomatis riset tren live, menulis skrip aman YPP/COPPA, isi suara, cari visual internet/animasi, render, lalu auto-upload di Waktu Emas!</p>
           </div>
@@ -220,6 +220,67 @@
               <button class="btn btn-ghost btn-sm" id="btnScanLiveTrendsQuick">🔍 Tarik Tren Live</button>
             </div>
             <div class="trend-results" id="quickIdeasGrid" style="max-height:240px;"></div>
+          </div>
+        </div>
+
+        <!-- v6.5 PRO: SAFE RE-UPLOAD & AUTO-REMIX STUDIO (100% Transformative & Aman YPP) -->
+        <div class="card" id="safeRemixCard" style="border-color: rgba(16, 185, 129, 0.42); background: linear-gradient(145deg, rgba(16, 185, 129, 0.06), rgba(6, 182, 212, 0.04));">
+          <div class="card-header spread">
+            <div>
+              <h3>♻️ Safe Re-Upload &amp; Auto-Remix Video (Transformatif &amp; Aman YPP)</h3>
+              <p>Upload video sumber (video lama milik sendiri, stok bebas hak cipta, atau Creative Commons) → AI Vision membedah adegan, mematikan audio asli, menulis narasi &amp; suara baru + subtitle + color grading + thumbnail baru!</p>
+            </div>
+            <span class="badge badge-green">🛡️ YPP SAFE REMIX</span>
+          </div>
+
+          <div class="form-grid-4">
+            <div class="field span-2">
+              <label>1. Pilih File Video Sumber (.MP4 / .WebM / .MOV dari PC atau Galeri HP)</label>
+              <div class="input-group">
+                <label class="btn btn-gold" style="cursor:pointer;white-space:nowrap;">
+                  🎬 Pilih Video Sumber
+                  <input type="file" id="inputRemixSourceVideo" accept="video/mp4,video/webm,video/quicktime,video/*" class="hidden" />
+                </label>
+                <input type="text" id="remixSelectedFileLabel" value="Belum ada video dipilih..." readonly />
+              </div>
+            </div>
+            <div class="field">
+              <label>2. Gaya Narasi Baru (Nilai Tambah)</label>
+              <select id="remixStyleSelect"></select>
+            </div>
+            <div class="field">
+              <label>3. Format Output Remix</label>
+              <select id="remixFormatSelect">
+                <option value="shorts" selected>📱 Potong Jadi Shorts 9:16 (≤58s)</option>
+                <option value="long">📺 Remake YouTube Long 16:9</option>
+                <option value="both">🔥 Keduanya (16:9 + Shorts 9:16)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>4. Jumlah Potongan Adegan</label>
+              <select id="remixSegmentCountSelect">
+                <option value="4">4 Potongan Cepat (~30s)</option>
+                <option value="6" selected>6 Potongan Ideal (~48s)</option>
+                <option value="8">8 Potongan Mendalam (~65s)</option>
+              </select>
+            </div>
+            <div class="field span-2">
+              <label>5. Catatan Topik / Sudut Pandang Baru (Opsional — Kosongkan biar AI Vision yang Baca Video!)</label>
+              <input type="text" id="remixAngleInput" placeholder="Contoh: Bedah teknik memasak unik ini / Reaksi santai + pelajaran bisnisnya..." />
+            </div>
+            <div class="field action-align">
+              <button class="btn btn-primary btn-lg full-width" id="btnRunSafeRemix">♻️ PROSES SAFE REMIX</button>
+            </div>
+          </div>
+
+          <div class="quick-actions-row" style="margin-top:12px;justify-content:space-between;">
+            <label class="checkbox-pill" style="border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.12);">
+              <input type="checkbox" id="chkRemixAutoRender" />
+              <span>🚀 Langsung Render + Auto-Upload ke Waktu Emas setelah Safe Remix selesai</span>
+            </label>
+            <div class="hint-text" style="color:#a7f3d0;">
+              ✅ Audio asli <strong>MUTE 100%</strong> • ✅ Narasi &amp; Suara baru • ✅ Potongan + LUT + Subtitle + Thumbnail baru • ⚠️ Gunakan untuk video milik sendiri / CC-BY / stok bebas hak cipta.
+            </div>
           </div>
         </div>
       </section>
@@ -592,6 +653,6 @@
   </nav>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script type="module" src="/js/app.js?v=6.4.0"></script>
+  <script type="module" src="/js/app.js?v=6.5.0"></script>
 </body>
 </html>

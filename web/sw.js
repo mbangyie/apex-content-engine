@@ -1,5 +1,5 @@
 // Lightweight Network-First Service Worker for APEX Content Engine PWA
-const CACHE_NAME = 'apex-studio-v6-4-pro';
+const CACHE_NAME = 'apex-studio-v6-5-pro';
 const CORE_ASSETS = [
   '/',
   '/index.html',
