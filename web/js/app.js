@@ -21,6 +21,9 @@ import {
   auditAndAutoCorrectAllScenes,
   batchAnalyzeBrollVision,
   translateProjectToLanguage,
+  REMIX_STYLES,
+  extractRemixSegmentsFromVideo,
+  generateSafeRemixBlueprintFromVideo,
 } from './ai-engine.js';
 import {
   BGM_STYLES,
@@ -163,6 +166,8 @@ const state = {
   youtube: { connected: false, configured: false, channelTitle: '', clientId: '', redirectUri: '' },
   autoUploadDaemonTimer: null,
   currentReviewFolder: '',
+  remixSourceFile: null,
+  remixSourceUrl: '',
   settings: loadSettings(),
   project: createDefaultProject(),
 };
@@ -647,13 +652,22 @@ function injectAlgorithmTelemetryCard() {
     <div class="quick-actions-row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap;">
       <label class="checkbox-pill" style="border-color: rgba(6, 182, 212, 0.45);">
         <input type="checkbox" id="chkVisionVerifyInternet" checked />
-        <span>👁️ Juri <strong>AI Vision Ketat</strong> (nilai frame video 0–10 vs narasi, tolak &lt;7/10)</span>
+        <span>👁️ Juri <strong>AI Vision Ketat</strong> (nilai frame 0–10 vs narasi, tolak &lt;7/10)</span>
+      </label>
+      <label class="checkbox-pill" style="border-color: rgba(250, 204, 21, 0.45); background: rgba(250, 204, 21, 0.08);">
+        <input type="checkbox" id="chkPreferMovingVideo" checked />
+        <span>🎬 <strong>Prioritaskan Video Bergerak</strong> (.MP4/.WEBM HD lolos Vision)</span>
       </label>
       <label class="checkbox-pill" style="border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.10);">
         <input type="checkbox" id="chkStrictVisualPrecision" checked />
-        <span>🎯 <strong>Mode Presisi Ketat</strong> (video stok meleset otomatis dialihkan ke AI Cinema 100% pas narasi)</span>
+        <span>🎯 <strong>Mode Presisi Ketat</strong> (tolak stok meleset)</span>
+      </label>
+      <label class="checkbox-pill" style="border-color: rgba(148, 163, 184, 0.35);">
+        <input type="checkbox" id="chkAllowLocalBrollInId" />
+        <span>🎞️ Izinkan <code>broll/</code> lokal di Mode ID</span>
       </label>
     </div>
+    <div id="movingVideoKeyTip" class="hint-text" style="margin-bottom:10px;"></div>
     <div class="input-group">
       <input type="text" id="competitorUrlInput" placeholder="🕵️ Tempel link YouTube / Shorts kompetitor viral (ID atau Luar) untuk dibedah & dikloning..." />
       <button class="btn btn-secondary" id="btnCloneCompetitor">🕵️ Bedah & Kloning</button>
@@ -965,6 +979,11 @@ function populateDropdowns() {
       l => `<option value="${l.code}">${l.name}</option>`
     ).join('');
   }
+  if ($('remixStyleSelect')) {
+    $('remixStyleSelect').innerHTML = REMIX_STYLES.map(
+      r => `<option value="${r.id}">${r.name}</option>`
+    ).join('');
+  }
 
   refreshMarketLocalizedUI();
 }
@@ -1003,6 +1022,28 @@ function hydrateSettingsUI() {
   $('cfgOpenAiTtsKey').value = state.settings.openaiTtsApiKey;
   $('cfgPexelsKey').value = state.settings.pexelsApiKey;
   $('cfgPixabayKey').value = state.settings.pixabayApiKey;
+  updateMovingVideoKeyTip();
+}
+
+function updateMovingVideoKeyTip() {
+  const tip = $('movingVideoKeyTip');
+  if (!tip) return;
+  const hasPex = !!(state.settings.pexelsApiKey || '').trim();
+  const hasPix = !!(state.settings.pixabayApiKey || '').trim();
+  if (hasPex || hasPix) {
+    const activeSrc = [hasPex ? 'Pexels HD' : '', hasPix ? 'Pixabay HD' : ''].filter(Boolean).join(' + ');
+    tip.innerHTML = `<span style="color:#6ee7b7;">✅ <strong>Mesin Video Bergerak Aktif (${activeSrc}):</strong> Robot otomatis memanen klip .MP4 HD bergerak &amp; menyeleksinya lewat Juri AI Vision!</span>`;
+  } else {
+    tip.innerHTML = `💡 <strong>Ingin 100% Scene Video Bergerak (.MP4 HD)?</strong> Isi API Key gratis <strong>Pexels</strong> atau <strong>Pixabay</strong> (daftar 1 menit gratis) di <a href="#" id="lnkJumpPexelsSettings" style="color:#fde047;text-decoration:underline;font-weight:700;">⚙️ Tab 4 Pengaturan Robot</a> — tanpa itu, robot memakai video Wikimedia/NASA + foto HD bergerak (Ken Burns).`;
+    const lnk = $('lnkJumpPexelsSettings');
+    if (lnk) {
+      lnk.addEventListener('click', e => {
+        e.preventDefault();
+        switchTab('settings');
+        setTimeout(() => $('cfgPexelsKey')?.focus(), 180);
+      });
+    }
+  }
 }
 
 function syncProjectInputs() {
@@ -1203,8 +1244,10 @@ async function runFullRobot(autoRenderAndUpload = true) {
     const scenes = state.project.scenes;
     const total = scenes.length;
     const isIndonesiaMode = state.project.marketCode === 'ID';
-    // Mode Indonesia: otomatis kunci mati folder broll/ luar negeri di PC agar visual tidak tercampur stok Barat!
-    const localBrollPool = isIndonesiaMode ? [] : await fetchLocalBrollClips();
+    const allowLocalInId = !!$('chkAllowLocalBrollInId')?.checked;
+    const preferMovingVideo = $('chkPreferMovingVideo') ? !!$('chkPreferMovingVideo').checked : true;
+    // Mode Indonesia: folder broll/ luar negeri dikunci mati kecuali user mengizinkan stok lokal sendiri
+    const localBrollPool = (isIndonesiaMode && !allowLocalInId) ? [] : await fetchLocalBrollClips();
     setRobotStage('st-voice', 'running', `0/${total}`);
     setRobotStage('st-visual', 'running', `0/${total}`);
 
@@ -1232,9 +1275,9 @@ async function runFullRobot(autoRenderAndUpload = true) {
     let veoWarnShown = false;
     const isLocalServer = state.serverOnline && state.runtimeMode === 'local';
     const visMode = state.settings.visualProvider || 'internet-first';
-    const useHybridLocalFirst = visMode === 'broll-first' && !isIndonesiaMode;
-    if (visMode === 'broll-first' && isIndonesiaMode) {
-      toast('🇮🇩 Mode Indonesia: Stok broll/ luar negeri otomatis dinonaktifkan — memakai visual Internet & AI bernuansa Indonesia!');
+    const useHybridLocalFirst = visMode === 'broll-first' && (!isIndonesiaMode || allowLocalInId);
+    if (visMode === 'broll-first' && isIndonesiaMode && !allowLocalInId) {
+      toast('🇮🇩 Mode Indonesia: Stok broll/ luar negeri otomatis dinonaktifkan — centang "Izinkan broll/ lokal di Mode ID" jika punya stok video sendiri!');
     }
     if (useHybridLocalFirst && isLocalServer && Object.keys(state.brollVisionIndex || {}).length === 0) {
       await loadBrollVisionIndex();
@@ -1289,6 +1332,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
             aspectRatio: state.project.format,
             maxRounds: wantVisionGate ? 3 : 1,
             verifyWithVision: wantVisionGate,
+            preferMovingVideo,
             onStatus: st => {
               const phaseTxt = st.phase === 'judging'
                 ? `Juri Vision menilai ${st.poolSize || 5} kandidat (R${st.round}/${st.maxRounds})`
@@ -1338,6 +1382,7 @@ async function runFullRobot(autoRenderAndUpload = true) {
           maxRounds: 2,
           rejectCurrentUrl: true,
           verifyWithVision: true,
+          preferMovingVideo,
         });
         totalRejectedCandidates += rescue.rejected || 0;
       }
@@ -1445,6 +1490,160 @@ async function runFullRobot(autoRenderAndUpload = true) {
   } catch (err) {
     hideBanner();
     toast(`Robot error: ${err.message}`);
+  }
+}
+
+// --- v6.5 PRO: SAFE RE-UPLOAD & AUTO-REMIX PIPELINE (100% Transformative & Aman YPP) ---
+async function runSafeRemixPipeline() {
+  if (!state.remixSourceUrl || !state.remixSourceFile) {
+    toast('🎬 Pilih dulu file video sumber (.MP4 / .WebM) pada tombol "🎬 Pilih Video Sumber"!');
+    $('inputRemixSourceVideo')?.click();
+    return;
+  }
+
+  const btn = $('btnRunSafeRemix');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Memproses Safe Remix...';
+  }
+
+  try {
+    syncProjectInputs();
+    resetRobotStages();
+
+    const activeMarketObj = TARGET_MARKETS.find(m => m.code === state.project.marketCode) || TARGET_MARKETS[0];
+    const activeLang = activeMarketObj.lang || 'en';
+    const remixOut = $('remixFormatSelect')?.value || 'shorts';
+    const remixFormat = remixOut === 'long' ? '16:9' : '9:16';
+    const segCount = Math.max(4, Math.min(8, Number($('remixSegmentCountSelect')?.value) || 6));
+    const remixStyleId = $('remixStyleSelect')?.value || 'educational-commentary';
+    const customAngle = ($('remixAngleInput')?.value || '').trim();
+    const autoRenderUpload = !!$('chkRemixAutoRender')?.checked;
+
+    // 1. Ekstrak segmen & keyframe dari video sumber (audio asli otomatis MUTE 100%)
+    setRobotStage('st-visual', 'running', `Memotong ${segCount} segmen...`);
+    showBanner(
+      `♻️ 1/4 • Memotong ${segCount} Segmen Video & Membaca Frame Visual...`,
+      `${state.remixSourceFile.name} (Audio asli dimatikan 100%)`,
+      15
+    );
+    const extracted = await extractRemixSegmentsFromVideo(state.remixSourceUrl, segCount, 440);
+    setRobotStage('st-visual', 'done', `${extracted.segments.length} Klip (${extracted.sourceDuration}s)`);
+
+    // 2. AI Vision membaca seluruh potongan adegan & menulis narasi 100% original + SEO baru
+    setRobotStage('st-script', 'running', 'AI Vision Menulis Narasi Baru...');
+    showBanner(
+      '♻️ 2/4 • AI Vision Melihat Isi Video & Menulis Narasi Transformatif Baru...',
+      '100% kalimat baru, bebas klise AI, aman AdSense & YPP',
+      38
+    );
+    const bp = await generateSafeRemixBlueprintFromVideo(extracted, {
+      sourceVideoUrl: state.remixSourceUrl,
+      sourceFilename: state.remixSourceFile.name,
+      remixStyleId,
+      marketCode: state.project.marketCode,
+      format: remixFormat,
+      customAngle,
+      madeForKids: !!state.project.madeForKids,
+    }, state.settings);
+
+    state.project.topic = bp.topic;
+    state.project.name = bp.topic.slice(0, 44);
+    state.project.language = activeLang;
+    state.project.format = remixFormat;
+    state.project.source = bp.source;
+    state.project.algorithmAudit = bp.algorithmAudit;
+    state.project.scenes = bp.scenes;
+    state.project.seo = { ...state.project.seo, ...bp.seo };
+    state.project.colorGrade = state.project.colorGrade === 'none' ? 'teal-orange' : (state.project.colorGrade || 'teal-orange');
+    state.project.thumbnail = {
+      ...state.project.thumbnail,
+      headline: bp.seo?.thumbnailHeadline || bp.topic.split(' ').slice(0, 4).join(' ').toUpperCase(),
+      subtext: bp.seo?.thumbnailSubtext || (activeLang === 'id' ? 'BEDAH DETAIL BARU' : 'FULL BREAKDOWN'),
+      badge: bp.seo?.thumbnailBadge || (activeLang === 'id' ? 'ANALISIS BARU' : 'NEW ANGLE'),
+      bgImageUrl: bp.heroThumbDataUrl || '',
+    };
+    setRobotStage('st-script', 'done', `${bp.scenes.length} Narasi Baru • Skor ${bp.algorithmAudit?.overall || 90}/100`);
+
+    // 3. Rekam Voiceover Baru (Audio Asli 100% MUTE!)
+    const scenes = state.project.scenes;
+    setRobotStage('st-voice', 'running', `0/${scenes.length}`);
+    for (let i = 0; i < scenes.length; i++) {
+      showBanner(
+        `♻️ 3/4 • Merekam Suara Narator Baru (${i + 1}/${scenes.length})...`,
+        `Audio asli dimatikan → diganti suara ${activeLang.toUpperCase()} original`,
+        48 + Math.round(((i + 1) / scenes.length) * 32)
+      );
+      try {
+        const vRes = await synthesizeVoiceover(scenes[i].narration, state.settings, activeLang);
+        scenes[i].audioUrl = vRes.url;
+        scenes[i].audioDuration = vRes.duration;
+        scenes[i].duration = vRes.duration;
+        scenes[i].audioProvider = vRes.provider;
+      } catch (e) {
+        console.warn('Remix voice err:', e);
+      }
+      setRobotStage('st-voice', i + 1 === scenes.length ? 'done' : 'running', `${i + 1}/${scenes.length} Suara Baru`);
+    }
+
+    // 4. Finalisasi YPP Shield, Chapters, Thumbnail & Studio Preview
+    sanitizeProjectForMonetization(state.project);
+    rebuildChaptersInDescription();
+    state.videoMode = remixOut === 'long' ? 'full' : 'shorts';
+    $('btnModeLong')?.classList.toggle('active', state.videoMode === 'full');
+    $('btnModeShorts')?.classList.toggle('active', state.videoMode === 'shorts');
+    renderAllViews();
+    await refreshThumbnail();
+    await videoEngine.loadProject(state.project, state.videoMode);
+
+    if (!autoRenderUpload) {
+      setRobotStage('st-render', 'done', 'Siap Review & Render');
+      setRobotStage('st-upload', '', 'Menunggu Klik');
+      hideBanner();
+      switchTab('studio');
+      toast(`♻️ Safe Remix Selesai! ${scenes.length} potongan video bergerak + narasi & suara baru + subtitle + thumbnail siap direview & dirender!`);
+      return;
+    }
+
+    // Auto Render + Auto-Upload Waktu Emas
+    const modesToRun = remixOut === 'both' ? ['full', 'shorts'] : (remixOut === 'long' ? ['full'] : ['shorts']);
+    switchTab('studio');
+    let okCount = 0;
+    let failCount = 0;
+    let lastErr = '';
+    for (let mIdx = 0; mIdx < modesToRun.length; mIdx++) {
+      const m = modesToRun[mIdx];
+      setRobotStage('st-render', 'running', `Render Remix ${m === 'shorts' ? 'Shorts 9:16' : 'Long 16:9'}...`);
+      showBanner(`♻️ 4/4 • Merender Safe Remix ${m === 'shorts' ? 'Shorts 9:16' : 'Long 16:9'}...`, 'Render ulang penuh + Audio baru + Subtitle + LUT + YPP Shield', 82 + mIdx * 7);
+      const entry = await executeRender(m, false);
+      if (entry && state.youtube.connected) {
+        setRobotStage('st-upload', 'running', `Upload Remix ${m === 'shorts' ? 'Shorts' : 'Long'}...`);
+        showBanner('🚀 Auto-Upload Safe Remix ke YouTube (Waktu Emas)...', `${entry.dateStr} • ${entry.timeWib}`, 94);
+        const upRes = await uploadQueueItemToYouTube(entry.id);
+        if (upRes?.ok) okCount++;
+        else { failCount++; lastErr = upRes?.error || 'Upload gagal'; }
+      }
+    }
+    setRobotStage('st-render', 'done', 'Remix Render 100%');
+    hideBanner();
+    if (!state.youtube.connected) {
+      setRobotStage('st-upload', '', 'Siap di Antrean');
+      toast('✅ Safe Remix selesai dirender! Hubungkan YouTube di Tab 3 untuk Auto-Upload.');
+    } else if (okCount > 0 && failCount === 0) {
+      setRobotStage('st-upload', 'done', 'Terjadwal di YouTube ✅');
+      toast('🎉 SAFE REMIX SUKSES 100%! Video hasil transformasi penuh sudah terjadwal di Waktu Emas YouTube!');
+    } else {
+      setRobotStage('st-upload', '', '❌ Upload Gagal (Cek Tab 3)');
+      toast(`⚠️ Render Safe Remix sukses, namun upload gagal: ${lastErr}`);
+    }
+  } catch (err) {
+    hideBanner();
+    toast(`Safe Remix gagal: ${err.message}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '♻️ PROSES SAFE REMIX';
+    }
   }
 }
 
@@ -2239,9 +2438,10 @@ function renderCompactScenes() {
     const visionInfo = s.mediaUrl ? state.brollVisionIndex?.[s.mediaUrl] : null;
     if (s.mediaUrl && s.mediaType === 'video') {
       // CRITICAL PERF FIX: Never autoplay 6 background <video> decoders inside scene cards!
-      // preload="metadata" + #t=0.5 shows a crisp still preview frame with 0% CPU/GPU decode overhead during render!
-      const previewSrc = s.mediaUrl.includes('#') ? s.mediaUrl : `${s.mediaUrl}#t=0.5`;
-      const tagLabel = s.mediaBadge || (visionInfo ? '🧠 VISION VIDEO' : (s.isInternetMedia ? '🌐 INTERNET HD' : '🎥 VIDEO'));
+      // preload="metadata" + #t=<clipStartSec> shows the exact sliced segment frame with 0% CPU/GPU decode overhead!
+      const previewSec = Number(s.clipStartSec || 0) > 0.1 ? Number(s.clipStartSec).toFixed(1) : '0.5';
+      const previewSrc = s.mediaUrl.includes('#') ? s.mediaUrl : `${s.mediaUrl}#t=${previewSec}`;
+      const tagLabel = s.mediaBadge || (visionInfo ? '🧠 VISION VIDEO' : (s.isInternetMedia ? '🎬 VIDEO HD' : '🎥 VIDEO'));
       thumb = `<video src="${previewSrc}" muted preload="metadata" playsinline></video><span class="media-type-tag">${tagLabel}</span>`;
     } else if (s.mediaUrl) {
       const imgTag = s.mediaBadge || '🎨 AI CINEMA';
@@ -2294,11 +2494,13 @@ function renderCompactScenes() {
     if (sc && !sc.topicContext) sc.topicContext = state.project.topic;
 
     if (!forceAiOnly && wantVisionVerify) {
+      const preferMovingVideo = $('chkPreferMovingVideo') ? !!$('chkPreferMovingVideo').checked : true;
       const sel = await selectStrictVerifiedVisualForScene(sc, state.project, state.settings, {
         aspectRatio: state.project.format,
         maxRounds: 3,
         rejectCurrentUrl: true,
         verifyWithVision: true,
+        preferMovingVideo,
       });
       toast(sel.passed
         ? `🛡️ Scene ${idx + 1} LOLOS Seleksi Ketat (${sel.score ?? '?'}/10 • tolak ${sel.rejected || 0} kandidat)!`
@@ -2544,6 +2746,27 @@ function bindAllEvents() {
   $('btnRunRobotHero').addEventListener('click', triggerRobot);
   $('btnTopRunRobot').addEventListener('click', triggerRobot);
   $('btnGeneratePreviewOnly').addEventListener('click', () => runFullRobot(false));
+
+  // v6.5 PRO: Safe Re-Upload & Auto-Remix Studio
+  if ($('inputRemixSourceVideo')) {
+    $('inputRemixSourceVideo').addEventListener('change', e => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      if (state.remixSourceUrl) {
+        try { URL.revokeObjectURL(state.remixSourceUrl); } catch {}
+      }
+      state.remixSourceFile = f;
+      state.remixSourceUrl = URL.createObjectURL(f);
+      const mb = (f.size / 1048576).toFixed(1);
+      if ($('remixSelectedFileLabel')) {
+        $('remixSelectedFileLabel').value = `🎬 ${f.name} (${mb} MB)`;
+      }
+      toast(`🎬 Video sumber siap di-Remix: ${f.name} (${mb} MB). Klik "♻️ PROSES SAFE REMIX"!`);
+    });
+  }
+  if ($('btnRunSafeRemix')) {
+    $('btnRunSafeRemix').addEventListener('click', () => runSafeRemixPipeline());
+  }
 
   $('btnRobotAutoTrend').addEventListener('click', async () => {
     const mLbl = $('marketSelect').value === 'ID' ? 'Indonesia' : $('marketSelect').value;
@@ -2936,11 +3159,13 @@ function bindAllEvents() {
     await runParallelPool(state.project.scenes, wantVisionVerify ? 1 : 3, async (sc, i) => {
       if (!sc.topicContext) sc.topicContext = state.project.topic;
       if (wantVisionVerify) {
+        const preferMovingVideo = $('chkPreferMovingVideo') ? !!$('chkPreferMovingVideo').checked : true;
         await selectStrictVerifiedVisualForScene(sc, state.project, state.settings, {
           aspectRatio: state.project.format,
           maxRounds: 3,
           rejectCurrentUrl: true,
           verifyWithVision: true,
+          preferMovingVideo,
         });
         if (i === 0 && sc.mediaUrl && sc.mediaType === 'image') state.project.thumbnail.bgImageUrl = sc.mediaUrl;
       } else {
@@ -3102,6 +3327,7 @@ function bindAllEvents() {
     state.settings.pixabayApiKey = cleanKey($('cfgPixabayKey').value);
     state.project.bgmStyle = $('bgmStyleSelect').value;
     saveSettingsToStorage();
+    updateMovingVideoKeyTip();
     $('settingsSavedMsg').textContent = '✅ Tersimpan!';
     toast('Pengaturan Robot berhasil disimpan!');
   });

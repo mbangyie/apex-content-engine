@@ -3321,15 +3321,15 @@ async function harvestVisualCandidatesForScene(scene, settings, aspectRatio = '1
                 source: `Pexels HD Video`,
                 sourceBadge: '🌐 PEXELS HD',
                 title: slugText,
-                metaScore: ev.score + 12,
+                metaScore: ev.score + (options.preferMovingVideo !== false ? 22 : 12),
               });
             }
           }
-          if (localList.length >= 3) break;
+          if (localList.length >= 4) break;
         } catch {}
       }
       localList.sort((a, b) => b.metaScore - a.metaScore);
-      localList.slice(0, 3).forEach(pushCand);
+      localList.slice(0, options.preferMovingVideo !== false ? 4 : 3).forEach(pushCand);
     })());
   }
 
@@ -3361,14 +3361,14 @@ async function harvestVisualCandidatesForScene(scene, settings, aspectRatio = '1
               source: `Pixabay HD Video`,
               sourceBadge: '🌐 PIXABAY HD',
               title: hit.tags || term,
-              metaScore: ev.score + 11,
+              metaScore: ev.score + (options.preferMovingVideo !== false ? 20 : 11),
             });
           }
-          if (localList.length >= 3) break;
+          if (localList.length >= 4) break;
         } catch {}
       }
       localList.sort((a, b) => b.metaScore - a.metaScore);
-      localList.slice(0, 2).forEach(pushCand);
+      localList.slice(0, options.preferMovingVideo !== false ? 3 : 2).forEach(pushCand);
     })());
   }
 
@@ -3536,9 +3536,10 @@ async function harvestVisualCandidatesForScene(scene, settings, aspectRatio = '1
     })());
   }
 
-  // SOURCE 7: Free Moving HD Video (Wikimedia/NASA) ONLY for globally strong non-ID-local documentary topics
+  // SOURCE 7: Free Moving HD Video (Wikimedia/NASA/Archive) — v6.5 PRO: enabled even in Indonesia mode when preferMovingVideo is ON (strictly judged >=7/10 by Vision Gatekeeper!)
   const isIdLocal = isId && detectIndonesiaLocalContext(scene);
-  if (!isIdLocal && !options.photosOnly) {
+  const wantFreeMovingVideo = options.preferMovingVideo !== false ? !options.photosOnly : (!isIdLocal && !options.photosOnly);
+  if (wantFreeMovingVideo) {
     jobs.push((async () => {
       const v = await searchInternetVideoForScene(scene, aspectRatio, false, true);
       if (v?.url && !rejectedSet.has(v.url)) {
@@ -3548,9 +3549,9 @@ async function harvestVisualCandidatesForScene(scene, settings, aspectRatio = '1
           previewUrl: v.url,
           type: 'video',
           source: v.source || 'Internet HD Video',
-          sourceBadge: v.sourceBadge || '🌐 INTERNET HD',
+          sourceBadge: v.sourceBadge || '🎬 VIDEO HD',
           title: v.internetTitle || scene.stockKeyword || '',
-          metaScore: (v.matchScore || 18) + 6,
+          metaScore: (v.matchScore || 18) + (options.preferMovingVideo !== false ? 16 : 6),
         });
       }
     })());
@@ -3613,6 +3614,7 @@ STRICT SELECTION & REJECTION RULES (0 to 10):
 
 DECISION:
 - Pick "bestCandidateNumber" (0 to ${withFrames.length - 1}) ONLY IF its score is >= 7!
+- MOVING VIDEO PREFERENCE: If a crisp moving video candidate (type=video) genuinely matches the scene narration with score >= 7/10, PREFER selecting that moving video over a static photo of similar score (within 1 point)! Never pick an off-topic video (<7/10) just because it moves.
 - If ALL candidates score < 7, you MUST set "bestCandidateNumber": -1 (REJECT ALL!) AND write MUCH BETTER, 100% CONCRETE, PHOTOGRAPHABLE replacement queries (NEVER abstract terms like "Psikologi konsumen" or "Pemasaran sensorik" — write literal visible objects/people/places!).
 
 Return strictly valid JSON:
@@ -3773,7 +3775,8 @@ export async function selectStrictVerifiedVisualForScene(scene, project, setting
     const pool = await harvestVisualCandidatesForScene(scene, settings, aspectRatio, {
       rejectedSet,
       maxPool: 6,
-      photosOnly: round >= 2 && scene.marketCode === 'ID',
+      preferMovingVideo: options.preferMovingVideo !== false,
+      photosOnly: round >= 2 && options.preferMovingVideo === false && scene.marketCode === 'ID',
     });
 
     if (pool.length === 0) {
@@ -3843,7 +3846,9 @@ export async function selectStrictVerifiedVisualForScene(scene, project, setting
         scene.mediaUrl = materialized.url;
         scene.mediaType = materialized.type;
         scene.mediaSource = `${materialized.source} (Seleksi Ketat R${round})`;
-        scene.mediaBadge = `🛡️ LOLOS ${verdict.bestScore}/10`;
+        scene.mediaBadge = materialized.type === 'video'
+          ? `🎬 VIDEO LOLOS ${verdict.bestScore}/10`
+          : `🛡️ LOLOS ${verdict.bestScore}/10`;
         scene.mediaReserveKey = materialized.reserveKey;
         scene.isInternetMedia = true;
         scene.selectionPassed = true;
@@ -3976,4 +3981,437 @@ export async function auditAndAutoCorrectAllScenes(project, settings, options = 
   const totalScore = scoredScenes.reduce((acc, s) => acc + s.directorScore, 0);
   summary.avgScore = scoredScenes.length > 0 ? Number((totalScore / scoredScenes.length).toFixed(1)) : 0;
   return summary;
+}
+
+// =========================================================================
+// v6.5 PRO SAFE RE-UPLOAD & AUTO-REMIX ENGINE (100% Transformative & YPP-Safe)
+// Slices user's own / CC / stock video into clean segments, analyzes visual frames
+// via 1-call Gemini Vision, writes 100% original commentary/storytelling narration,
+// mutes original audio, and rebuilds fresh Voiceover + Subtitles + LUT + BGM + Thumbnail!
+// =========================================================================
+
+export const REMIX_STYLES = [
+  {
+    id: 'educational-commentary',
+    name: '🧠 Komentar & Analisis Edukatif (Nilai Tambah Tinggi)',
+    promptEn: 'Insightful documentary commentator explaining what is happening on screen, pointing out hidden details, practical lessons, and why it matters.',
+    promptId: 'Komentator edukatif cerdas berbahasa Indonesia yang menjelaskan detail menarik dari adegan di layar, membongkar fakta/pelajaran penting di baliknya dengan bahasa luwes.',
+  },
+  {
+    id: 'viral-storytelling',
+    name: '🔥 Storytelling Viral & Plot Twist (Retensi Tinggi)',
+    promptEn: 'High-retention viral storyteller turning the visual sequence into a suspenseful narrative arc with a strong 3-second hook, mid-video open loop, and punchy payoff.',
+    promptId: 'Pencerita viral berenergi tinggi yang merangkai setiap potongan adegan di layar menjadi alur cerita seru dengan hook 3 detik tajam, jembatan penasaran di tengah, dan penutup memancing komentar.',
+  },
+  {
+    id: 'fast-summary',
+    name: '⚡ Ringkasan Cepat & Poin Inti (Cocok Shorts)',
+    promptEn: 'Crisp, fast-paced explainer distilling the visual sequence into numbered key takeaways designed for busy Shorts viewers.',
+    promptId: 'Penjelas super ringkas dan padat (cocok Shorts) yang merangkum inti dari setiap momen penting di video menjadi poin-poin tajam tanpa basa-basi.',
+  },
+  {
+    id: 'comedy-reaction',
+    name: '😂 Komedi / Reaksi Santai Relatable',
+    promptEn: 'Witty, relatable, advertiser-safe comedic observer narrating funny human moments and unexpected contrasts visible in the footage.',
+    promptId: 'Komentator santai dan kocak (100% aman AdSense) yang menyoroti momen lucu, kontras ekspektasi vs realita, dan hal relatable dari adegan di layar.',
+  },
+];
+
+export function extractRemixSegmentsFromVideo(videoUrl, segmentCount = 6, maxWidth = 440) {
+  return new Promise((resolve, reject) => {
+    if (!videoUrl) { reject(new Error('URL video sumber kosong.')); return; }
+    const count = Math.max(3, Math.min(10, Number(segmentCount) || 6));
+    const vid = document.createElement('video');
+    if (!String(videoUrl).startsWith('blob:') && !String(videoUrl).startsWith('data:')) {
+      vid.crossOrigin = 'anonymous';
+    }
+    vid.muted = true;
+    vid.volume = 0;
+    vid.playsInline = true;
+    vid.preload = 'auto';
+    // Keep inside viewport bounds (opacity 0.001) so Chromium/Android NEVER throttles video frame decoding!
+    vid.style.cssText = 'position:fixed;left:0;top:0;width:32px;height:32px;opacity:0.001;pointer-events:none;z-index:-1;';
+    try { document.body.appendChild(vid); } catch {}
+
+    let settled = false;
+    const finish = (err, data) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hardTimer);
+      try { vid.pause(); vid.removeAttribute('src'); vid.load(); vid.remove(); } catch {}
+      if (err) reject(err);
+      else resolve(data);
+    };
+
+    const hardTimer = setTimeout(() => finish(new Error('Timeout membaca video sumber (>35 detik). Coba video berdurasi lebih ringkas atau format MP4/WebM standar.')), 35000);
+
+    const drawCurrentVideoFrame = (targetW, quality = 0.72) => {
+      try {
+        const vw = vid.videoWidth || 640;
+        const vh = vid.videoHeight || 360;
+        const scale = Math.min(1, targetW / Math.max(vw, vh));
+        const cw = Math.max(64, Math.round(vw * scale));
+        const ch = Math.max(64, Math.round(vh * scale));
+        const c = document.createElement('canvas');
+        c.width = cw;
+        c.height = ch;
+        c.getContext('2d').drawImage(vid, 0, 0, cw, ch);
+        const dataUrl = c.toDataURL('image/jpeg', quality);
+        c.width = 0; c.height = 0;
+        const b64 = dataUrl.split(',')[1] || '';
+        return { b64: b64.length > 400 ? b64 : '', dataUrl: b64.length > 400 ? dataUrl : '' };
+      } catch {
+        return { b64: '', dataUrl: '' };
+      }
+    };
+
+    const seekAndGrab = (targetSec, captureHero = false) => new Promise(res => {
+      let done = false;
+      const snap = () => {
+        if (done) return;
+        done = true;
+        vid.onseeked = null;
+        const compact = drawCurrentVideoFrame(maxWidth, 0.72);
+        const hero = captureHero ? drawCurrentVideoFrame(960, 0.86) : compact;
+        res({ b64: compact.b64, dataUrl: hero.dataUrl || compact.dataUrl });
+      };
+      const dur = Number.isFinite(vid.duration) && vid.duration > 0.5 ? vid.duration : 10;
+      const clamped = Math.max(0.05, Math.min(targetSec, Math.max(0.1, dur - 0.15)));
+      if (vid.readyState >= 2 && Math.abs((vid.currentTime || 0) - clamped) < 0.08) {
+        snap();
+        return;
+      }
+      const t = setTimeout(snap, 2400);
+      vid.onseeked = () => { clearTimeout(t); snap(); };
+      try {
+        vid.currentTime = clamped;
+      } catch {
+        clearTimeout(t);
+        snap();
+      }
+    });
+
+    let started = false;
+    const onMetaReady = async () => {
+      if (started) return;
+      started = true;
+      vid.onloadedmetadata = null;
+      vid.onloadeddata = null;
+      try {
+        // Resolve true duration for MediaRecorder .webm files that report Infinity initially
+        if (!Number.isFinite(vid.duration) || vid.duration <= 0) {
+          await new Promise(r => {
+            let resolved = false;
+            const finishDur = () => {
+              if (resolved) return;
+              resolved = true;
+              clearTimeout(t);
+              vid.removeEventListener('durationchange', onDur);
+              vid.removeEventListener('seeked', onDur);
+              vid.removeEventListener('timeupdate', onDur);
+              r();
+            };
+            const onDur = () => {
+              if (Number.isFinite(vid.duration) && vid.duration > 0) finishDur();
+            };
+            const t = setTimeout(finishDur, 1200);
+            vid.addEventListener('durationchange', onDur);
+            vid.addEventListener('seeked', onDur);
+            vid.addEventListener('timeupdate', onDur);
+            try { vid.currentTime = 1e6; } catch { finishDur(); }
+          });
+          try { vid.currentTime = 0; } catch {}
+        }
+        const totalDur = Number.isFinite(vid.duration) && vid.duration > 1 ? vid.duration : 24;
+        // Skip first/last 4% when video >= 18s to avoid black intro/outro fade frames
+        const pad = totalDur >= 18 ? Math.min(2.5, totalDur * 0.04) : 0.1;
+        const usable = Math.max(1.5, totalDur - pad * 2);
+        const segLen = usable / count;
+        const segments = [];
+        let heroThumbDataUrl = '';
+        const heroIdx = Math.min(count - 1, Math.max(0, Math.floor(count * 0.35)));
+
+        for (let i = 0; i < count; i++) {
+          const clipStartSec = Number((pad + i * segLen).toFixed(2));
+          const clipEndSec = Number(Math.min(totalDur - 0.05, clipStartSec + Math.max(2.5, Math.min(segLen, 14))).toFixed(2));
+          const midpointSec = Number(((clipStartSec + clipEndSec) / 2).toFixed(2));
+          const shot = await seekAndGrab(midpointSec, i === heroIdx);
+          if (i === heroIdx && shot.dataUrl) heroThumbDataUrl = shot.dataUrl;
+          segments.push({
+            index: i,
+            clipStartSec,
+            clipEndSec,
+            midpointSec,
+            duration: Number(Math.max(2.5, clipEndSec - clipStartSec).toFixed(2)),
+            frameBase64: shot.b64,
+            thumbDataUrl: shot.dataUrl,
+          });
+        }
+        if (!heroThumbDataUrl) {
+          heroThumbDataUrl = segments.find(s => s.thumbDataUrl)?.thumbDataUrl || '';
+        }
+        finish(null, {
+          sourceDuration: Number(totalDur.toFixed(2)),
+          width: vid.videoWidth || 1280,
+          height: vid.videoHeight || 720,
+          segments,
+          heroThumbDataUrl,
+        });
+      } catch (e) {
+        finish(e);
+      }
+    };
+    vid.onloadedmetadata = onMetaReady;
+    vid.onloadeddata = onMetaReady;
+    vid.onerror = () => finish(new Error('Gagal membaca file video sumber. Pastikan format .MP4 atau .WebM yang didukung browser.'));
+    vid.src = videoUrl;
+    try { vid.load(); } catch {}
+  });
+}
+
+export async function generateSafeRemixBlueprintFromVideo(extracted, options = {}, settings = {}) {
+  const {
+    sourceVideoUrl,
+    sourceFilename = 'source_video.mp4',
+    remixStyleId = 'educational-commentary',
+    marketCode = 'ID',
+    format = '9:16',
+    customAngle = '',
+    madeForKids = false,
+  } = options;
+
+  const market = TARGET_MARKETS.find(m => m.code === marketCode) || TARGET_MARKETS[0];
+  const isId = market.lang === 'id';
+  const styleObj = REMIX_STYLES.find(s => s.id === remixStyleId) || REMIX_STYLES[0];
+  const segments = Array.isArray(extracted?.segments) ? extracted.segments : [];
+  if (segments.length === 0) throw new Error('Tidak ada segmen video yang berhasil diekstrak.');
+
+  const cleanFileBase = String(sourceFilename || 'Video Remix')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_\-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const isShorts = format === '9:16';
+  const wordRule = isShorts
+    ? '11-18 punchy spoken words (~5-7 seconds per segment so total Shorts stays <= 56s)'
+    : '18-30 vivid spoken words (~7-11 seconds per segment)';
+
+  const apiKey = String(settings?.aiApiKey || '').replace(/[\s\u200B-\u200D\uFEFF]+/g, '').trim();
+  const withFrames = segments.filter(s => !!s.frameBase64);
+
+  let aiData = null;
+  let usedModel = '';
+
+  if (apiKey && settings?.aiProvider === 'gemini' && withFrames.length > 0) {
+    const segManifest = withFrames.map((seg, i) => (
+      `IMAGE #${i + 1} -> Segment ${seg.index + 1} (${seg.clipStartSec}s to ${seg.clipEndSec}s)`
+    )).join('\n');
+
+    const prompt = `You are APEX Safe Transformative Remix Director creating a 100% ORIGINAL commentary/storytelling YouTube video targeting ${market.name} (${isId ? 'BAHASA INDONESIA' : 'ENGLISH'}).
+You are looking at ${withFrames.length} real keyframe images extracted sequentially from a source video (IMAGE #1 through IMAGE #${withFrames.length}).
+${customAngle ? `USER'S CREATIVE ANGLE / TOPIC NOTE: "${customAngle}"` : `SOURCE FILENAME HINT: "${cleanFileBase}"`}
+
+STYLE DIRECTIVE: ${isId ? styleObj.promptId : styleObj.promptEn}
+
+CRITICAL 2026 YOUTUBE YPP TRANSFORMATIVE VALUE & ANTI-REUSED-CONTENT RULES:
+1. DESCRIBE & TRANSFORM: Every single scene narration MUST add genuine NEW commentary, insight, explanation, or storytelling directly grounded in what is LITERALLY visible in that segment's image (never generic filler!).
+2. 100% ORIGINAL & ADSENSE GREEN-ICON SAFE: ZERO robotic AI clichés ("di era digital yang serba cepat", "mari kita selami", "tanpa basa-basi", "let's dive in"), ZERO policy triggers, ZERO copyright-infringing claims.${madeForKids ? ' STRICTLY CHILD-SAFE (COPPA).' : ''}
+3. MAGNETIC 0-3s HOOK: Segment 1 opens immediately with curiosity/contrast about what viewers are seeing right now on screen; mid segments build an open loop; final segment ends with a strong takeaway + question to spark comments.
+4. CLEAN SPOKEN TEXT ONLY: ${wordRule}. No markdown (*, #) or [stage directions].
+5. ${isId ? 'Write ALL output fields in 100% natural, engaging BAHASA INDONESIA!' : 'Write ALL output fields in crisp, natural international English!'}
+
+SEGMENTS:
+${segManifest}
+
+Return strictly valid JSON:
+{
+  "detectedTopic": "Clear 4-9 word summary of what this video shows",
+  "scenes": [
+    {
+      "segmentIndex": 0,
+      "label": "01 • HOOK",
+      "headline": "2-4 WORD ALL CAPS",
+      "narration": "${wordRule}",
+      "whatIsSeen": "1 short sentence of what happens in this clip"
+    }
+  ],
+  "seo": {
+    "titles": [
+      { "text": "High-CTR original title 1 (42-65 chars)", "ctrScore": 94 },
+      { "text": "High-CTR original title 2", "ctrScore": 91 },
+      { "text": "High-CTR original title 3", "ctrScore": 89 }
+    ],
+    "selectedTitle": "Best title from above",
+    "description": "Original SEO YouTube description with fresh insights, 3 bullet takeaways, and 4 hashtags. NO timestamps and NO placeholder links.",
+    "tags": ["tag1", "tag2", "tag3", "tag4", "tag5", "tag6", "tag7", "tag8"],
+    "hashtags": ["#Tag1", "#Tag2", "#Tag3", "#Tag4"],
+    "pinnedComment": "${madeForKids ? '' : (isId ? 'Pertanyaan menarik pancingan komentar audiens' : 'Engaging question to spark viewer comments')}",
+    "shortsCaption": "Punchy Shorts caption with hashtags",
+    "thumbnailHeadline": "2-4 POWER WORDS ALL CAPS",
+    "thumbnailSubtext": "SHORT PUNCHY SUBTEXT",
+    "thumbnailBadge": "${isId ? 'REMIX EKSKLUSIF' : 'NEW BREAKDOWN'}"
+  }
+}`;
+
+    const parts = [
+      ...withFrames.map(seg => ({ inlineData: { mimeType: 'image/jpeg', data: seg.frameBase64 } })),
+      { text: prompt },
+    ];
+    const liveExtra = Array.isArray(discoveredGeminiFlashModels) ? discoveredGeminiFlashModels : [];
+    const candidateModels = Array.from(new Set([...getInitialGeminiCandidates(settings), ...liveExtra]));
+
+    for (const model of candidateModels) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await proxyFetch(url, {
+          method: 'POST',
+          timeoutMs: 28000,
+          headers: { 'Content-Type': 'application/json' },
+          body: {
+            contents: [{ role: 'user', parts }],
+            generationConfig: { temperature: 0.72, responseMimeType: 'application/json' },
+          },
+        });
+        if (res.ok) {
+          verifiedWorkingGeminiModel = model;
+          usedModel = model;
+          const data = await res.json();
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const parsed = extractJsonFromText(text);
+          if (parsed && Array.isArray(parsed.scenes) && parsed.scenes.length > 0) {
+            aiData = parsed;
+            break;
+          }
+        }
+        if (res.status === 429 || res.status === 503) {
+          await new Promise(r => setTimeout(r, 2000));
+          continue;
+        }
+        if (res.status !== 404) break;
+      } catch {}
+    }
+  }
+
+  const topicLabel = String(aiData?.detectedTopic || customAngle || cleanFileBase || (isId ? 'Analisis Video Eksklusif' : 'Exclusive Video Breakdown')).trim();
+  const motions = ['zoom-in', 'pan-right', 'zoom-out', 'pan-left'];
+
+  const builtScenes = segments.map((seg, i) => {
+    const aiSc = aiData?.scenes?.find(x => Number(x.segmentIndex) === i) || aiData?.scenes?.[i] || null;
+    const fallbackNarId = [
+      `Perhatikan baik-baik momen awal pada ${topicLabel} ini—kebanyakan orang melewatkan detail terpentingnya!`,
+      `Kalau kita bedah lebih dekat adegan berikutnya, terlihat jelas kenapa cara ini langsung menarik perhatian.`,
+      `Tapi tunggu dulu, di bagian inilah titik baliknya mulai muncul dan mengubah cara kita melihat keseluruhan prosesnya.`,
+      `Perhatikan ritme dan eksekusi di adegan ini—setiap detail kecil ternyata punya peran besar pada hasil akhirnya.`,
+      `Dari potongan ini kita bisa menangkap pola utama yang jarang sekali disadari penonton biasa.`,
+      `Bagaimana pendapatmu tentang momen ${topicLabel} tadi? Tulis reaksimu di kolom komentar ya!`,
+    ];
+    const fallbackNarEn = [
+      `Watch closely at this opening moment of ${topicLabel}—most viewers completely miss the key detail right here.`,
+      `Look at what happens next in this frame: the setup reveals why this sequence captures attention instantly.`,
+      `Wait for the turning point here—this is the exact moment everything shifts and makes the whole story click.`,
+      `Notice the pacing and small visual clues unfolding on screen; every detail builds toward the final payoff.`,
+      `Stepping back, this segment highlights the core takeaway that separates great execution from average results.`,
+      `Which moment stood out most to you in ${topicLabel}? Share your take in the comments below!`,
+    ];
+    const rawNar = aiSc?.narration
+      ? String(aiSc.narration).replace(/[\*#_`]+/g, '').replace(/\[.*?\]/g, '').trim()
+      : (isId ? fallbackNarId[i % fallbackNarId.length] : fallbackNarEn[i % fallbackNarEn.length]);
+    const wCount = rawNar.split(/\s+/).filter(Boolean).length;
+
+    return {
+      id: `remix_scene_${Date.now()}_${i + 1}`,
+      label: aiSc?.label || `0${i + 1} • REMIX CLIP`,
+      headline: String(aiSc?.headline || (isId ? `MOMEN #${i + 1}` : `MOMENT #${i + 1}`)).toUpperCase(),
+      narration: rawNar,
+      visualPrompt: aiSc?.whatIsSeen || topicLabel,
+      stockKeyword: topicLabel,
+      topicContext: topicLabel,
+      marketCode: market.code,
+      motion: motions[i % motions.length],
+      accentColor: i % 2 === 0 ? '#06b6d4' : '#facc15',
+      duration: Math.max(3.5, Math.round((wCount / 2.55) * 10) / 10),
+      mediaUrl: sourceVideoUrl,
+      mediaType: 'video',
+      clipStartSec: seg.clipStartSec,
+      clipEndSec: seg.clipEndSec,
+      posterDataUrl: seg.thumbDataUrl || '',
+      remixReframe: true,
+      isRemixScene: true,
+      mediaSource: `♻️ Safe Remix Clip (${seg.clipStartSec}s–${seg.clipEndSec}s)`,
+      mediaBadge: `♻️ REMIX ${Math.floor(seg.clipStartSec)}s–${Math.floor(seg.clipEndSec)}s`,
+      isInternetMedia: false,
+      selectionPassed: true,
+      directorScore: aiData ? 9 : 8,
+      directorVisible: aiSc?.whatIsSeen || `Potongan segmen ${seg.clipStartSec}s–${seg.clipEndSec}s (audio asli dimute)`,
+      directorReason: 'Video asli dipotong ulang + audio asli dimute + narasi baru 100% original & transformatif.',
+      audioUrl: '',
+      audioDuration: 0,
+      includeInShorts: true,
+    };
+  });
+
+  const fallbackTitles = isId
+    ? [
+        { text: `Ternyata Begini Detail di Balik ${topicLabel} yang Jarang Disadari`, ctrScore: 93 },
+        { text: `Bedah Tuntas ${topicLabel}: Fakta Menarik dalam 60 Detik`, ctrScore: 90 },
+        { text: `Perhatikan Momen ${topicLabel} Ini — Hasilnya di Luar Dugaan!`, ctrScore: 88 },
+      ]
+    : [
+        { text: `What Most People Miss About ${topicLabel} (Full Breakdown)`, ctrScore: 93 },
+        { text: `The Real Story Behind ${topicLabel} Explained in 60 Seconds`, ctrScore: 90 },
+        { text: `Watch Closely: Why ${topicLabel} Works So Well`, ctrScore: 88 },
+      ];
+
+  const seoObj = {
+    titles: Array.isArray(aiData?.seo?.titles) && aiData.seo.titles.length > 0 ? aiData.seo.titles : fallbackTitles,
+    selectedTitle: String(aiData?.seo?.selectedTitle || fallbackTitles[0].text).slice(0, 96),
+    description: String(aiData?.seo?.description || (isId
+      ? `Analisis & komentar original tentang ${topicLabel}. Semua narasi, sudut pandang edukatif, subtitle, dan editing dibuat baru sepenuhnya.\n\n#RemixOriginal #Shorts #Indonesia #Edukasi`
+      : `Original commentary and breakdown of ${topicLabel} with freshly written narration, dynamic subtitles, and new editorial pacing.\n\n#Breakdown #Shorts #Commentary`)),
+    tags: Array.isArray(aiData?.seo?.tags) && aiData.seo.tags.length > 0
+      ? aiData.seo.tags.map(String).slice(0, 15)
+      : [topicLabel.toLowerCase(), isId ? 'analisis video' : 'video breakdown', isId ? 'fakta menarik' : 'commentary', 'shorts'],
+    hashtags: Array.isArray(aiData?.seo?.hashtags) && aiData.seo.hashtags.length > 0
+      ? aiData.seo.hashtags.map(String).slice(0, 5)
+      : (isId ? ['#FaktaMenarik', '#Shorts', '#Indonesia'] : ['#Breakdown', '#Shorts', '#Viral']),
+    pinnedComment: madeForKids ? '' : String(aiData?.seo?.pinnedComment || (isId
+      ? `Menurutmu bagian mana dari ${topicLabel} yang paling menarik perhatianmu? Tulis di komentar ya! 👇`
+      : `Which moment in ${topicLabel} stood out most to you? Drop your thoughts below! 👇`)),
+    shortsCaption: String(aiData?.seo?.shortsCaption || (isId
+      ? `Bedah momen ${topicLabel} dengan sudut pandang baru! 🔥 #shorts #indonesia`
+      : `Fresh commentary breakdown of ${topicLabel}! 🔥 #shorts`)),
+    thumbnailHeadline: String(aiData?.seo?.thumbnailHeadline || topicLabel.split(' ').slice(0, 4).join(' ')).toUpperCase(),
+    thumbnailSubtext: String(aiData?.seo?.thumbnailSubtext || (isId ? 'BEDAH DETAIL BARU' : 'FULL BREAKDOWN')).toUpperCase(),
+    thumbnailBadge: String(aiData?.seo?.thumbnailBadge || (isId ? 'ANALISIS BARU' : 'NEW ANGLE')).toUpperCase(),
+  };
+
+  const draftProj = {
+    topic: topicLabel,
+    nicheId: 'viral-trending-all',
+    marketCode: market.code,
+    language: market.lang || 'en',
+    madeForKids: !!madeForKids,
+    scenes: builtScenes,
+    seo: seoObj,
+    monetizationShield: true,
+    colorGrade: 'teal-orange',
+    filmGrain: true,
+    channelHandle: '@ApexStudio',
+  };
+  sanitizeProjectForMonetization(draftProj);
+  const algAudit = analyzeAlgorithmScore(draftProj);
+
+  return {
+    source: aiData
+      ? `♻️ Safe Remix Vision AI (${usedModel})`
+      : '♻️ Safe Remix Local Engine (Original Commentary)',
+    topic: topicLabel,
+    isRemixProject: true,
+    sourceDuration: extracted.sourceDuration,
+    heroThumbDataUrl: extracted.heroThumbDataUrl || '',
+    algorithmAudit: algAudit,
+    scenes: draftProj.scenes,
+    seo: draftProj.seo,
+  };
 }

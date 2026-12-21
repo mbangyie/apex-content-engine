@@ -92,9 +92,13 @@ export class VideoStudioEngine {
     // (Eliminates Windows GPU Driver TDR crash / monitor blanking caused by 6 simultaneous MP4 decoders!)
     this.singleVideo = this.createSingleReusableVideo();
     this.singleVideoUrl = '';
+    this.singleVideoKey = '';
+    this.singleVideoClipStart = 0;
+    this.singleVideoClipEnd = 0;
     this.singleVideoReady = false;
     this.lastSceneFrameCanvas = document.createElement('canvas');
     this.lastSceneFrameUrl = '';
+    this.lastSceneFrameKey = '';
     this.cachedVignetteCanvas = null;
     this.cachedVignetteKey = '';
     this.grainPattern = this.createFilmGrainPattern();
@@ -122,7 +126,8 @@ export class VideoStudioEngine {
     if (!host) {
       host = document.createElement('div');
       host.id = 'apexHiddenVideoHost';
-      host.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:4px;height:4px;opacity:0.01;pointer-events:none;overflow:hidden;';
+      // Keep inside viewport bounds (opacity 0.001) so Chromium/Android NEVER throttles video frame decoding!
+      host.style.cssText = 'position:fixed;left:0;top:0;width:16px;height:16px;opacity:0.001;pointer-events:none;overflow:hidden;z-index:-1;';
       document.body.appendChild(host);
     }
     return host;
@@ -157,22 +162,63 @@ export class VideoStudioEngine {
     }
   }
 
-  switchSingleVideo(url, shouldPlay = false) {
-    if (!url || this.singleVideoUrl === url) return;
+  getVideoSceneKey(url, clipStartSec = 0, clipEndSec = 0) {
+    const s = Number(clipStartSec || 0);
+    const e = Number(clipEndSec || 0);
+    if (s <= 0 && e <= 0) return String(url || '');
+    return `${url}#${s.toFixed(2)}-${e.toFixed(2)}`;
+  }
+
+  switchSingleVideo(url, shouldPlay = false, clipStartSec = 0, clipEndSec = 0) {
+    const startSec = Math.max(0, Number(clipStartSec) || 0);
+    const endSec = Math.max(0, Number(clipEndSec) || 0);
+    const key = this.getVideoSceneKey(url, startSec, endSec);
+    if (!url || this.singleVideoKey === key) return;
+
     // Freeze the exact last moving frame of the outgoing scene for silky 0.42s cross-dissolve!
     if (this.singleVideoUrl && this.singleVideoReady) {
       if (this.captureSingleVideoSnapshot(this.lastSceneFrameCanvas)) {
         this.lastSceneFrameUrl = this.singleVideoUrl;
+        this.lastSceneFrameKey = this.singleVideoKey || this.singleVideoUrl;
       }
     }
     const vid = this.singleVideo;
+    const isSameSourceFile = this.singleVideoUrl === url && vid.readyState >= 2 && vid.videoWidth > 0;
     this.singleVideoUrl = url;
+    this.singleVideoKey = key;
+    this.singleVideoClipStart = startSec;
+    this.singleVideoClipEnd = endSec;
+
+    // FAST PATH: Same video file sliced at a different timestamp (Safe Remix multi-segment cuts -> instant <30ms seek!)
+    if (isSameSourceFile) {
+      this.singleVideoReady = true;
+      try {
+        const dur = Number.isFinite(vid.duration) && vid.duration > 0.5 ? vid.duration : 9999;
+        const clamped = Math.min(startSec, Math.max(0, dur - 0.25));
+        if (Math.abs((vid.currentTime || 0) - clamped) > 0.15) {
+          vid.currentTime = clamped;
+        }
+      } catch {}
+      if (shouldPlay || this.isPlaying || this.isRendering) {
+        vid.play().catch(() => {});
+      }
+      return;
+    }
+
     this.singleVideoReady = false;
     try { vid.pause(); } catch {}
 
+    let didInitialSeek = false;
     const onReady = () => {
-      if (this.singleVideoUrl !== url) return;
+      if (this.singleVideoKey !== key) return;
       if (vid.readyState >= 2 && vid.videoWidth > 0) {
+        if (startSec > 0.05 && !didInitialSeek) {
+          didInitialSeek = true;
+          try {
+            const dur = Number.isFinite(vid.duration) && vid.duration > 0.5 ? vid.duration : startSec + 1;
+            vid.currentTime = Math.min(startSec, Math.max(0, dur - 0.25));
+          } catch {}
+        }
         this.singleVideoReady = true;
         if (shouldPlay || this.isPlaying || this.isRendering) {
           vid.play().catch(() => {});
@@ -182,20 +228,48 @@ export class VideoStudioEngine {
     vid.onloadeddata = onReady;
     vid.oncanplay = onReady;
     vid.onerror = () => {
-      if (this.singleVideoUrl === url) this.singleVideoReady = false;
+      if (this.singleVideoKey === key) this.singleVideoReady = false;
     };
     vid.src = url;
     try { vid.load(); } catch {}
   }
 
-  waitSingleVideoReady(url, timeoutMs = 6000) {
+  waitSingleVideoReady(url, timeoutMs = 6000, seekSec = 0) {
     return new Promise(resolve => {
       if (!url) { resolve(false); return; }
+      const targetSeek = Math.max(0, Number(seekSec) || 0);
+      const key = this.getVideoSceneKey(url, targetSeek, 0);
       const vid = this.singleVideo;
-      if (this.singleVideoUrl === url && this.singleVideoReady && vid.readyState >= 2 && vid.videoWidth > 0) {
-        resolve(true);
-        return;
-      }
+
+      const seekThenResolve = done => {
+        if (targetSeek <= 0.05) {
+          this.singleVideoReady = true;
+          done(true);
+          return;
+        }
+        const dur = Number.isFinite(vid.duration) && vid.duration > 0.5 ? vid.duration : targetSeek + 1;
+        const clamped = Math.min(targetSeek, Math.max(0, dur - 0.25));
+        if (Math.abs((vid.currentTime || 0) - clamped) <= 0.15) {
+          this.singleVideoReady = true;
+          done(true);
+          return;
+        }
+        const seekT = setTimeout(() => { this.singleVideoReady = true; done(true); }, 1800);
+        vid.onseeked = () => {
+          clearTimeout(seekT);
+          vid.onseeked = null;
+          this.singleVideoReady = true;
+          done(true);
+        };
+        try {
+          vid.currentTime = clamped;
+        } catch {
+          clearTimeout(seekT);
+          this.singleVideoReady = true;
+          done(true);
+        }
+      };
+
       let settled = false;
       const done = ok => {
         if (settled) return;
@@ -204,14 +278,25 @@ export class VideoStudioEngine {
         resolve(ok);
       };
       const t = setTimeout(() => done(vid.readyState >= 2 && vid.videoWidth > 0), timeoutMs);
+
+      if (this.singleVideoUrl === url && vid.readyState >= 2 && vid.videoWidth > 0) {
+        this.singleVideoKey = key;
+        this.singleVideoClipStart = targetSeek;
+        seekThenResolve(done);
+        return;
+      }
+
       this.singleVideoUrl = url;
+      this.singleVideoKey = key;
+      this.singleVideoClipStart = targetSeek;
       this.singleVideoReady = false;
       try { vid.pause(); } catch {}
       const markOk = () => {
         if (this.singleVideoUrl !== url) return;
         if (vid.readyState >= 2 && vid.videoWidth > 0) {
-          this.singleVideoReady = true;
-          done(true);
+          vid.onloadeddata = null;
+          vid.oncanplay = null;
+          seekThenResolve(done);
         }
       };
       vid.onloadeddata = markOk;
@@ -337,7 +422,20 @@ export class VideoStudioEngine {
     for (const scene of this.activeScenes) {
       if (!scene || !scene.mediaUrl) continue;
       if (scene.mediaType === 'video') {
-        await this.preloadVideoPoster(scene.mediaUrl);
+        if (scene.posterDataUrl) {
+          const pImg = await this.preloadImage(scene.posterDataUrl);
+          if (pImg) {
+            const pKey = this.getVideoSceneKey(scene.mediaUrl, scene.clipStartSec || 0, scene.clipEndSec || 0);
+            const pc = document.createElement('canvas');
+            pc.width = pImg.width;
+            pc.height = pImg.height;
+            pc.getContext('2d', { alpha: false }).drawImage(pImg, 0, 0);
+            this.videoPosterCache.set(pKey, pc);
+            if (!this.videoPosterCache.has(scene.mediaUrl)) this.videoPosterCache.set(scene.mediaUrl, pc);
+            continue;
+          }
+        }
+        await this.preloadVideoPoster(scene.mediaUrl, scene.clipStartSec || 0, scene.clipEndSec || 0);
       } else {
         await this.preloadImage(scene.mediaUrl);
       }
@@ -346,7 +444,10 @@ export class VideoStudioEngine {
     // Prime ONLY the first video scene into our single decoder so Frame 0 starts moving instantly
     const firstVideoScene = this.activeScenes.find(s => s.mediaType === 'video' && s.mediaUrl);
     if (firstVideoScene) {
-      await this.waitSingleVideoReady(firstVideoScene.mediaUrl, 5000);
+      await this.waitSingleVideoReady(firstVideoScene.mediaUrl, 5000, firstVideoScene.clipStartSec || 0);
+      this.singleVideoKey = this.getVideoSceneKey(firstVideoScene.mediaUrl, firstVideoScene.clipStartSec || 0, firstVideoScene.clipEndSec || 0);
+      this.singleVideoClipStart = Math.max(0, Number(firstVideoScene.clipStartSec) || 0);
+      this.singleVideoClipEnd = Math.max(0, Number(firstVideoScene.clipEndSec) || 0);
     }
 
     this.renderFrame(Math.min(this.currentTime, Math.max(0, this.totalDuration - 0.05)));
@@ -387,14 +488,16 @@ export class VideoStudioEngine {
     return null;
   }
 
-  async preloadVideoPoster(url) {
+  async preloadVideoPoster(url, clipStartSec = 0, clipEndSec = 0) {
     if (!url) return null;
-    if (this.videoPosterCache.has(url)) return this.videoPosterCache.get(url);
-    const ok = await this.waitSingleVideoReady(url, 6500);
+    const key = this.getVideoSceneKey(url, clipStartSec, clipEndSec);
+    if (this.videoPosterCache.has(key)) return this.videoPosterCache.get(key);
+    const ok = await this.waitSingleVideoReady(url, 6500, clipStartSec || 0);
     if (!ok) return null;
     const posterCanvas = document.createElement('canvas');
     if (this.captureSingleVideoSnapshot(posterCanvas)) {
-      this.videoPosterCache.set(url, posterCanvas);
+      this.videoPosterCache.set(key, posterCanvas);
+      if (!this.videoPosterCache.has(url)) this.videoPosterCache.set(url, posterCanvas);
       return posterCanvas;
     }
     return null;
@@ -439,34 +542,44 @@ export class VideoStudioEngine {
     let drewVisual = false;
     if (scene.mediaType === 'video' && scene.mediaUrl) {
       ctx.filter = 'none';
+      const clipStart = Math.max(0, Number(scene.clipStartSec) || 0);
+      const clipEnd = Math.max(0, Number(scene.clipEndSec) || 0);
+      const sceneKey = this.getVideoSceneKey(scene.mediaUrl, clipStart, clipEnd);
       if (!isPrevLayer) {
-        if (this.singleVideoUrl !== scene.mediaUrl) {
-          this.switchSingleVideo(scene.mediaUrl, this.isPlaying || this.isRendering);
+        if (this.singleVideoKey !== sceneKey) {
+          this.switchSingleVideo(scene.mediaUrl, this.isPlaying || this.isRendering, clipStart, clipEnd);
         }
         const vid = this.singleVideo;
-        if (this.singleVideoUrl === scene.mediaUrl && this.singleVideoReady && vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0) {
+        if (this.singleVideoKey === sceneKey && this.singleVideoReady && vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0) {
           vid.muted = true;
           vid.volume = 0;
+          // Keep sliced Remix clips strictly inside their [clipStartSec, clipEndSec] window
+          if (clipEnd > clipStart + 0.4 && vid.currentTime >= clipEnd - 0.06) {
+            try { vid.currentTime = clipStart; } catch {}
+          }
           if ((this.isPlaying || this.isRendering) && vid.paused) {
             vid.play().catch(() => {});
           }
-          drewVisual = this.drawOrganicMedia(ctx, vid, vid.videoWidth, vid.videoHeight, w, h, motionMode, progress, t, intensity);
+          drewVisual = this.drawOrganicMedia(ctx, vid, vid.videoWidth, vid.videoHeight, w, h, motionMode, progress, t, intensity, !!scene.remixReframe);
         }
       }
       // Seamless instant visual fallback while the single decoder swaps clips (~0.15s) OR for dissolving outgoing scene:
       if (!drewVisual) {
-        const freezeCanvas = (isPrevLayer && this.lastSceneFrameUrl === scene.mediaUrl && this.lastSceneFrameCanvas.width > 0)
+        const freezeCanvas = (isPrevLayer && this.lastSceneFrameKey === sceneKey && this.lastSceneFrameCanvas.width > 0)
           ? this.lastSceneFrameCanvas
-          : this.videoPosterCache.get(scene.mediaUrl);
+          : (this.videoPosterCache.get(sceneKey) || this.videoPosterCache.get(scene.mediaUrl));
         if (freezeCanvas && freezeCanvas.width > 0 && freezeCanvas.height > 0) {
-          drewVisual = this.drawOrganicMedia(ctx, freezeCanvas, freezeCanvas.width, freezeCanvas.height, w, h, motionMode, progress, t, intensity);
+          drewVisual = this.drawOrganicMedia(ctx, freezeCanvas, freezeCanvas.width, freezeCanvas.height, w, h, motionMode, progress, t, intensity, !!scene.remixReframe);
         }
       }
       if (drewVisual && gradeObj.id === 'dark-gold') {
-        ctx.fillStyle = 'rgba(245, 158, 11, 0.06)';
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
         ctx.fillRect(0, 0, w, h);
       } else if (drewVisual && gradeObj.id === 'teal-orange') {
-        ctx.fillStyle = 'rgba(6, 182, 212, 0.07)';
+        ctx.fillStyle = 'rgba(6, 182, 212, 0.08)';
+        ctx.fillRect(0, 0, w, h);
+      } else if (drewVisual && scene.remixReframe && gradeObj.id === 'natural-cinema') {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
         ctx.fillRect(0, 0, w, h);
       }
     } else if (scene.mediaUrl) {
@@ -486,7 +599,7 @@ export class VideoStudioEngine {
     ctx.restore();
   }
 
-  drawOrganicMedia(ctx, mediaEl, mediaW, mediaH, w, h, motion, progress, t, intensity = 1) {
+  drawOrganicMedia(ctx, mediaEl, mediaW, mediaH, w, h, motion, progress, t, intensity = 1, remixReframe = false) {
     if (!mediaEl || !mediaW || !mediaH || !w || !h) return false;
     const mediaRatio = mediaW / mediaH;
     const canvasRatio = w / h;
@@ -504,9 +617,10 @@ export class VideoStudioEngine {
     let drawW, drawH, x, y;
 
     if (isLiveVideo) {
-      // Real moving MP4 clips already have natural camera motion — clean integer 1:1 cover blit eliminates sub-pixel jitter & doubles FPS!
-      drawW = Math.ceil(baseW);
-      drawH = Math.ceil(baseH);
+      // Real moving MP4 clips: clean integer 1:1 cover blit (with subtle 1.07x editorial reframe when in Safe Remix mode!)
+      const z = remixReframe ? 1.07 : 1.0;
+      drawW = Math.ceil(baseW * z);
+      drawH = Math.ceil(baseH * z);
       x = Math.round((w - drawW) / 2);
       y = Math.round((h - drawH) / 2);
     } else {
@@ -1092,10 +1206,14 @@ export class VideoStudioEngine {
     try {
     const firstScene = this.activeScenes[0];
     if (firstScene?.mediaType === 'video' && firstScene.mediaUrl) {
-      const ready = await this.waitSingleVideoReady(firstScene.mediaUrl, 5000);
+      const fStart = Math.max(0, Number(firstScene.clipStartSec) || 0);
+      const ready = await this.waitSingleVideoReady(firstScene.mediaUrl, 5000, fStart);
       if (ready) {
+        this.singleVideoKey = this.getVideoSceneKey(firstScene.mediaUrl, fStart, firstScene.clipEndSec || 0);
+        this.singleVideoClipStart = fStart;
+        this.singleVideoClipEnd = Math.max(0, Number(firstScene.clipEndSec) || 0);
         try {
-          if (this.singleVideo.currentTime > 0.15) this.singleVideo.currentTime = 0;
+          if (Math.abs((this.singleVideo.currentTime || 0) - fStart) > 0.15) this.singleVideo.currentTime = fStart;
           await this.singleVideo.play();
           await new Promise(r => setTimeout(r, 80));
         } catch {}
