@@ -1,4 +1,4 @@
-// Cloudflare Pages Catch-All API Bridge for APEX Content Robot v6.4 PRO
+// Cloudflare Pages Catch-All API Bridge for APEX Content Robot v6.5 PRO
 // Handles: /api/health, /api/trends, /api/competitor, /api/tts/multilang, /api/proxy, /api/youtube/cloud-upload
 
 const ALLOWED_PROXY_HOSTS = new Set([
@@ -313,7 +313,7 @@ export async function onRequest(context) {
       ok: true,
       mode: 'cloud',
       region: 'Cloudflare Pages',
-      engine: 'APEX Cloud Edge v6.4 PRO',
+      engine: 'APEX Cloud Edge v6.5 PRO',
       voices: [],
     });
   }
